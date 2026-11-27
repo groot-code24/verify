@@ -75,7 +75,26 @@ class Collator:
             ids[i, :L] = torch.tensor(b["input_ids"])
             lab[i, :L] = torch.tensor(b["labels"])
             att[i, :L] = 1
-        return {"input_ids": ids, "labels": lab, "attention_mask": att}
+        out = {"input_ids": ids, "labels": lab, "attention_mask": att}
+        if all("kd_ids" in b for b in batch):
+            # row-major concatenation == order of student positions selected by labels[:, 1:] != -100
+            out["kd_ids"] = torch.cat([b["kd_ids"] for b in batch])
+            out["kd_logits"] = torch.cat([b["kd_logits"] for b in batch])
+        return out
+
+
+def kd_loss_terms(logits, labels, kd_ids, kd_logits, temperature: float):
+    """Sum over target positions of T^2 * KL(teacher_topk || student), teacher renormalised over its top-k.
+    Returns (sum, n_positions). logits[:, t] predicts labels[:, t+1]."""
+    import torch
+    mask = labels[:, 1:] != -100
+    s = logits[:, :-1][mask].float() / temperature
+    if s.shape[0] != kd_ids.shape[0]:
+        raise ValueError(f"KD alignment error: {s.shape[0]} student positions vs {kd_ids.shape[0]} teacher rows")
+    logp_s = torch.log_softmax(s, dim=-1).gather(-1, kd_ids.long())
+    logp_t = torch.log_softmax(kd_logits.float() / temperature, dim=-1)
+    kl = (logp_t.exp() * (logp_t - logp_s)).sum()
+    return kl * temperature ** 2, s.shape[0]
 
 
 # ------------------------------------------------------------------ checkpoints
@@ -84,7 +103,7 @@ def write_manifest(ckpt: Path, extra: dict) -> None:
     for p in sorted(ckpt.rglob("*")):
         if p.is_file() and p.name != "MANIFEST.json":
             files[str(p.relative_to(ckpt)).replace("\\", "/")] = hashlib.sha256(p.read_bytes()).hexdigest()
-    (ckpt / "MANIFEST.json").write_text(json.dumps({"files": files, **extra}, indent=1))
+    (ckpt / "MANIFEST.json").write_text(json.dumps({"files": files, **extra}, indent=1), encoding="utf-8", newline="\n")
 
 
 def verify_checkpoint(ckpt: Path) -> bool:
@@ -197,17 +216,53 @@ def main():
                                              target_modules=lora["target_modules"], task_type="CAUSAL_LM"))
     model.print_trainable_parameters()
 
+    kd = cfg.get("kd")
+    kd_table = None
+    if kd:
+        from reverify.distill import topk
+        kd_table = topk.load(ROOT / kd["topk_path"])
+        print(f"[kd] teacher top-k for {len(kd_table)} docs, alpha={kd['alpha']} T={kd['temperature']}", flush=True)
+
     def encode(split):
         docs = load_mix(cfg, split)
-        ex = [build_example(tok, d, tcfg["seq_len"]) for d in docs]
-        kept = [e for e in ex if e]
-        print(f"[data] {split}: {len(kept)}/{len(ex)} examples fit seq_len={tcfg['seq_len']}", flush=True)
+        kept, misaligned, missing = [], 0, 0
+        for d in docs:
+            e = build_example(tok, d, tcfg["seq_len"])
+            if not e:
+                continue
+            if kd_table is not None and split == "train":
+                t = kd_table.get(d["id"])
+                n_target = sum(1 for x in e["labels"][1:] if x != -100)
+                if t is None:
+                    missing += 1
+                    continue
+                if t["ids"].shape[0] != n_target:
+                    misaligned += 1
+                    continue
+                e["kd_ids"], e["kd_logits"] = t["ids"], t["logits"]
+            kept.append(e)
+        print(f"[data] {split}: {len(kept)}/{len(docs)} examples fit seq_len={tcfg['seq_len']}"
+              + (f" | kd missing={missing} misaligned={misaligned}" if kd_table is not None and split == "train" else ""),
+              flush=True)
+        if kd_table is not None and split == "train" and misaligned > 0.01 * max(1, len(kept)):
+            raise SystemExit(f"KD: {misaligned} misaligned examples - teacher/student tokenizer or template differ")
         return kept
 
     train_ds, eval_ds = encode("train"), encode("eval")
 
+    save_every_s = 60 * float(cfg.get("save_every_min", 15))
+
     class SyncAndStop(TrainerCallback):
+        """Uploads every checkpoint, and forces one every `save_every_min` minutes whatever the step count, so a
+        Colab session that dies (GPU quota, disconnect) loses at most that much training (F-039)."""
+        last_save = time.time()
+
+        def on_train_begin(self, args, state, control, **kw):
+            SyncAndStop.last_save = time.time()
+            return control
+
         def on_save(self, args, state, control, **kw):
+            SyncAndStop.last_save = time.time()
             ckpt = Path(args.output_dir) / f"checkpoint-{state.global_step}"
             if ckpt.exists():
                 write_manifest(ckpt, {"global_step": state.global_step, "experiment": cfg["experiment_id"],
@@ -218,8 +273,12 @@ def main():
                     shutil.copytree(ckpt, dst, dirs_exist_ok=True)
                     print(f"[sync] mirrored {ckpt.name} -> {dst}", flush=True)
                 if hub_repo:
-                    hub_push(ckpt, hub_repo, cfg["experiment_id"])
-                    print(f"[sync] uploaded {ckpt.name} -> hf.co/{hub_repo}", flush=True)
+                    try:
+                        hub_push(ckpt, hub_repo, cfg["experiment_id"])
+                        print(f"[sync] uploaded {ckpt.name} -> hf.co/{hub_repo}", flush=True)
+                    except Exception as e:  # network blip / rate limit: keep training; the next checkpoint goes up
+                        print(f"[sync] WARNING upload of {ckpt.name} failed ({type(e).__name__}: {e}); "
+                              "training continues, the next checkpoint will be uploaded", flush=True)
             return control
 
         def on_step_end(self, args, state, control, **kw):
@@ -227,6 +286,10 @@ def main():
                 print(f"[interrupt] simulated session end at step {state.global_step}", flush=True)
                 control.should_save = True
                 control.should_training_stop = True
+            elif time.time() - SyncAndStop.last_save >= save_every_s:
+                print(f"[sync] {save_every_s / 60:.0f} min since the last checkpoint: saving at step {state.global_step}",
+                      flush=True)
+                control.should_save = True
             return control
 
     def make_trainer():
@@ -241,8 +304,26 @@ def main():
             bf16=tcfg["precision"] == "bf16", fp16=tcfg["precision"] == "fp16" and hw["cuda"],
             dataloader_num_workers=tcfg["workers"], report_to=[], seed=cfg.get("seed", 13), use_cpu=not hw["cuda"],
             optim="paged_adamw_8bit" if tcfg["quant_4bit"] else "adamw_torch", remove_unused_columns=False)
-        return Trainer(model=model, args=targs, train_dataset=train_ds, eval_dataset=eval_ds,
-                       data_collator=Collator(tok.pad_token_id), callbacks=[SyncAndStop()])
+        cls = KDTrainer if kd_table is not None else Trainer
+        return cls(model=model, args=targs, train_dataset=train_ds, eval_dataset=eval_ds,
+                   data_collator=Collator(tok.pad_token_id), callbacks=[SyncAndStop()])
+
+    class KDTrainer(Trainer):
+        """loss = alpha * CE(gold) + (1 - alpha) * KD. CE comes from the parent (handles grad-accumulation
+        normalisation via num_items_in_batch); KD is normalised the same way, so neither term is silently scaled
+        by the accumulation factor."""
+
+        def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
+            kd_ids, kd_logits = inputs.pop("kd_ids", None), inputs.pop("kd_logits", None)
+            ce, outputs = super().compute_loss(model, inputs, return_outputs=True,
+                                               num_items_in_batch=num_items_in_batch)
+            if kd_ids is None:
+                return (ce, outputs) if return_outputs else ce
+            kd_sum, n = kd_loss_terms(outputs.logits, inputs["labels"], kd_ids.to(outputs.logits.device),
+                                      kd_logits.to(outputs.logits.device), kd["temperature"])
+            denom = num_items_in_batch if num_items_in_batch is not None else n
+            loss = kd["alpha"] * ce + (1 - kd["alpha"]) * kd_sum / denom
+            return (loss, outputs) if return_outputs else loss
 
     def latest():
         r = find_latest_checkpoint(out_dir, sync_dir)
@@ -288,7 +369,7 @@ def main():
                 raise
             event["next"] = {k: tcfg[k] for k in ("micro_batch", "grad_accum", "grad_checkpointing")}
             events = json.loads(oom_log.read_text()) if oom_log.exists() else []
-            oom_log.write_text(json.dumps(events + [event], indent=1))
+            oom_log.write_text(json.dumps(events + [event], indent=1), encoding="utf-8", newline="\n")
             print(f"[oom] {event}", flush=True)
             resume = latest()
     else:
@@ -318,7 +399,7 @@ def main():
                                       commit_message=f"export {name}")
     log = {"experiment_id": cfg["experiment_id"], "metrics": metrics, "log_history": trainer.state.log_history,
            "hw": hw, "train_cfg": tcfg, "resumed_from": str(resume) if resume else None}
-    (out_dir / f"run_{int(time.time())}.json").write_text(json.dumps(log, indent=1))
+    (out_dir / f"run_{int(time.time())}.json").write_text(json.dumps(log, indent=1), encoding="utf-8", newline="\n")
     print("[done]", json.dumps(metrics), flush=True)
 
 

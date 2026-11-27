@@ -43,7 +43,7 @@ def download(out: Path) -> dict:
         manifest[local] = {"repo": repo, "file": fname, "revision": rev, "sha256": sha256(dst),
                            "bytes": dst.stat().st_size}
         print(f"{local}: {manifest[local]['bytes']} bytes  sha256={manifest[local]['sha256'][:16]}")
-    (out / "MANIFEST.json").write_text(json.dumps(manifest, indent=2))
+    (out / "MANIFEST.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8", newline="\n")
     return manifest
 
 

@@ -21,13 +21,34 @@ from reverify.eval.metrics import bootstrap_ci, score
 from reverify.format import json_grammar, parse_output, system_prompt, user_prompt
 from reverify.verifier import verify
 
+
+def peak_rss_mb():
+    from reverify.engine import peak_rss_mb as f
+    return f()
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
+# Re-DocRED dev documents never used for any decision: every selection, gate and dev table uses the seeded 150-doc
+# subset; the other 349 form a held-out set for the deployed runtime (D-029).
+HOLDOUT = {"redocred_dev_holdout": ("redocred_dev", 150)}
+
+
 def load_eval_docs(name: str, limit: int | None, seed: int = 0) -> list[dict]:
-    if name == "challenge_v1":
+    if name in HOLDOUT:
+        base, used_n = HOLDOUT[name]
+        used = {d["id"] for d in load_eval_docs(base, used_n, seed)}
+        docs = [d for d in load_eval_docs(base, None) if d["id"] not in used]
+        if limit and limit < len(docs):
+            docs = sorted(random.Random(seed).sample(docs, limit), key=lambda d: d["id"])
+        return docs
+    if name.startswith("challenge"):
         from reverify.data.challenge import load_challenge
-        docs = load_challenge()
+        docs = load_challenge(ROOT / "benchmark" / f"{name}.jsonl")
+        excl = ROOT / "benchmark" / f"{name}.excluded_ids.txt"
+        if excl.exists():  # items exposed in published files: excluded for every system (D-026)
+            drop = {ln.strip() for ln in excl.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.startswith("#")}
+            docs = [d for d in docs if d["id"] not in drop]
     else:
         docs = [json.loads(l) for l in open(ROOT / "data" / "processed" / f"{name}.jsonl", encoding="utf-8")]
     if limit and limit < len(docs):
@@ -43,10 +64,12 @@ def chatml(system: str, user: str, no_think: bool) -> str:
 
 class LlamaExtractor:
     def __init__(self, model_path: str, threads: int = 4, n_ctx: int = 4096, short_prompt: bool = False,
-                 no_think: bool = False, grammar: bool = True, one_shot: bool = False):
+                 no_think: bool = False, grammar: bool = True, one_shot: bool = False, kv_cache: str = "f16"):
         from llama_cpp import Llama, LlamaGrammar
+
+        from reverify.engine import llama_kwargs
         t0 = time.perf_counter()
-        self.llm = Llama(model_path=model_path, n_ctx=n_ctx, n_threads=threads, n_batch=512, verbose=False, seed=0)
+        self.llm = Llama(**llama_kwargs(model_path, n_ctx, threads, kv_cache))
         self.load_s = time.perf_counter() - t0
         self.grammar = LlamaGrammar.from_string(json_grammar(), verbose=False) if grammar else None
         self.system = system_prompt(with_definitions=not short_prompt, one_shot=one_shot)
@@ -88,7 +111,8 @@ def evaluate_outputs(docs: list[dict], outputs: dict) -> dict:
         "mean_completion_tokens": round(sum(o["completion_tokens"] for o in outputs.values()) / len(lat), 1),
         "mean_prompt_tokens": round(sum(o["prompt_tokens"] for o in outputs.values()) / len(lat), 1),
         "parse_ok_rate": round(sum(o["parse_ok"] for o in outputs.values()) / len(lat), 4),
-        "truncated_rate": round(sum(o["finish_reason"] == "length" for o in outputs.values()) / len(lat), 4)}
+        "truncated_rate": round(sum(o["finish_reason"] == "length" for o in outputs.values()) / len(lat), 4),
+        "windowed_rate": round(sum(o.get("windows", 1) > 1 for o in outputs.values()) / len(lat), 4)}
     return res
 
 
@@ -104,7 +128,17 @@ def main():
     ap.add_argument("--no-grammar", action="store_true")
     ap.add_argument("--one-shot", action="store_true")
     ap.add_argument("--max-tokens", type=int, default=512)
+    ap.add_argument("--mode", choices=["plain", "auto"], default="plain",
+                    help="auto = the deployed runtime (reverify.engine): sentence windows when a document does not fit "
+                         "or its answer is cut off (D-029). plain = the frozen final-test configuration.")
+    ap.add_argument("--n-ctx", type=int, default=None, help="default 4096 (plain) / 2048 (auto)")
+    ap.add_argument("--window", type=int, default=8)
+    ap.add_argument("--overlap", type=int, default=2)
+    ap.add_argument("--kv-cache", choices=["f16", "q8_0"], default="f16",
+                    help="q8_0 = opt-in low-RAM KV cache (D-030); f16 = every tested configuration")
     a = ap.parse_args()
+    if a.mode == "auto" and (not a.short_prompt or not a.no_grammar or a.one_shot):
+        raise SystemExit("--mode auto is the deployed runtime: use it with --short-prompt --no-grammar")
 
     docs = load_eval_docs(a.data, a.limit)
     raw_dir = ROOT / "results" / "raw_outputs"
@@ -115,14 +149,19 @@ def main():
         for l in open(raw_path, encoding="utf-8"):
             r = json.loads(l)
             done[r["doc_id"]] = r
-    ex = LlamaExtractor(a.model, a.threads, short_prompt=a.short_prompt, no_think=a.no_think,
-                        grammar=not a.no_grammar, one_shot=a.one_shot)
+    if a.mode == "auto":
+        from reverify.engine import Engine
+        ex = Engine(a.model, mode="auto", threads=a.threads, n_ctx=a.n_ctx, window=a.window, overlap=a.overlap,
+                    max_tokens=a.max_tokens, no_think=a.no_think, kv_cache=a.kv_cache)
+    else:
+        ex = LlamaExtractor(a.model, a.threads, n_ctx=a.n_ctx or 4096, short_prompt=a.short_prompt, no_think=a.no_think,
+                            grammar=not a.no_grammar, one_shot=a.one_shot, kv_cache=a.kv_cache)
     print(f"model loaded in {ex.load_s:.2f}s; {len(done)} cached outputs", flush=True)
-    with open(raw_path, "a", encoding="utf-8") as f:
+    with open(raw_path, "a", encoding="utf-8", newline="\n") as f:
         for i, d in enumerate(docs):
             if d["id"] in done:
                 continue
-            o = ex.extract(d["sents"], a.max_tokens)
+            o = ex.run(d["sents"]) if a.mode == "auto" else ex.extract(d["sents"], a.max_tokens)
             o["doc_id"] = d["id"]
             done[d["id"]] = o
             f.write(json.dumps(o, ensure_ascii=False) + "\n")
@@ -133,10 +172,14 @@ def main():
     res["meta"] = {"run_id": a.run_id, "model": a.model, "model_bytes": os.path.getsize(a.model), "data": a.data,
                    "n_docs": len(docs), "limit": a.limit, "threads": a.threads, "short_prompt": a.short_prompt,
                    "grammar": not a.no_grammar, "one_shot": a.one_shot, "load_s": round(ex.load_s, 2), "cpu": platform.processor(),
+                   "mode": a.mode, "n_ctx": a.n_ctx or (2048 if a.mode == "auto" else 4096),
+                   "window": a.window if a.mode == "auto" else None, "overlap": a.overlap if a.mode == "auto" else None,
+                   "peak_rss_mb": peak_rss_mb(), "cpu_count": os.cpu_count(), "kv_cache": a.kv_cache,
+                   "max_tokens": a.max_tokens,
                    "date": time.strftime("%Y-%m-%d %H:%M")}
     out = ROOT / "results" / "runs"
     out.mkdir(parents=True, exist_ok=True)
-    (out / f"{a.run_id}.json").write_text(json.dumps(res, indent=2))
+    (out / f"{a.run_id}.json").write_text(json.dumps(res, indent=2), encoding="utf-8", newline="\n")
     for k in ("A_raw", "B_verifier", "B+_verifier_hedge"):
         r = res[k]
         print(f"{k:20s} P={r['precision']:.3f} R={r['recall']:.3f} F1={r['micro_f1']:.3f} macroF1={r['macro_f1']:.3f} "

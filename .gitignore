@@ -11,7 +11,7 @@ exports/
 .pytest_cache/
 .hf_cache/
 checkpoints_sync/
-configs/_active.yaml
+configs/_active*.yaml
 *.egg-info/
 build/
 # PRIVATE held-out test set: do not publish until the frozen comparison has run (DECISIONS.md D-014).
@@ -19,3 +19,14 @@ build/
 benchmark/challenge_v1.jsonl
 _hub/
 checkpoints/**/_hub_staging/
+data/extra/
+_hub_pull/
+_hub/
+# Local rehearsal (CPU smoke) artifacts: not results. Raw outputs on the private set can echo its sentences.
+results/**/*SMOKE*
+results/smoke_run*.log
+results/FINAL_REPORT.md
+results/logs/
+# Anything measured on the PRIVATE test set stays out of git until the owner publishes the frozen comparison (D-014).
+results/**/*__challenge_v1_*
+

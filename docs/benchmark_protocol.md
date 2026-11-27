@@ -7,7 +7,7 @@ Input: a document as numbered sentences. Output: every relation from ontology v0
 ## Test sets (frozen — never used for training, prompt tuning or error analysis)
 | Set | Size | Source | Integrity |
 |---|---|---|---|
-| `challenge_v1` | 100 items, 97 gold triples, 38 abstention items, 28 categories | Hand-written for this project (`benchmark/challenge_v1.jsonl`, **kept private until the comparison has run**, D-014) | sha256 `86efe21d72f123b08c6ecd6dca98484e9c4261a5d2c5657471c4ee44b773cfe5` |
+| `challenge_v1` | 100 items written; **76 scored** (65 gold triples, 37 abstention items, 27 categories). 24 items whose sentences or gold names were published are excluded for every system (D-026, `benchmark/challenge_v1.excluded_ids.txt`) | Hand-written for this project (`benchmark/challenge_v1.jsonl`, **kept private until the comparison has run**, D-014) | sha256 `86efe21d72f123b08c6ecd6dca98484e9c4261a5d2c5657471c4ee44b773cfe5` |
 | `redocred_test` | 500 docs | Re-DocRED test, mapped by ontology v0.1 | sha256 of processed file in `data/processed/DATASET_REPORT.json` |
 
 Development uses only `redocred_dev` (499 docs) and `synthetic_dev` (300 docs; in-distribution with synthetic train by design).
@@ -28,6 +28,8 @@ Development uses only `redocred_dev` (499 docs) and `synthetic_dev` (300 docs; i
 RE-Verify is declared better than Opus 5.5 on a test set only if, on micro F1 under architecture B for both systems:
 1. the paired-bootstrap delta CI95 lies entirely above 0 (1,000 resamples), **and**
 2. RE-Verify's unsupported rate is not higher than Opus's by more than 0.02.
+   (A competitor that makes no predictions on a set has no unsupported rate, so this condition does not apply to it;
+   clarification D-030, before any baseline run. The same rule is used for the untuned Qwen baselines, D-028.)
 
 Both test sets are reported separately and never pooled. Per-category results on `challenge_v1` are reported in full, including categories where RE-Verify loses. With 100 items the challenge set can only detect large differences; a non-significant result is reported as "not demonstrated", never as a win.
 

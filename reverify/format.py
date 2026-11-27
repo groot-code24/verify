@@ -1,7 +1,7 @@
 """Prompt construction, target serialization and robust output parsing.
 
 Model-facing output (compact, JSON-valid, grammar-constrainable):
-    {"relations":[{"s":"Elon Musk","r":"FOUNDER_OF","o":"SpaceX","ev":[0]}]}
+    {"relations":[{"s":"Daniel Ek","r":"FOUNDER_OF","o":"Spotify","ev":[0]}]}
 An empty list means the model abstains (no explicitly supported relation).
 
 Public API output (see to_public_json) expands evidence ids to exact sentence text.

@@ -1,0 +1,21 @@
+# EXP-D1 sequence-level distillation: student trained on gold + teacher-labelled silver data.
+experiment_id: EXP-D1-qwen3-06b-seqkd
+base_model: Qwen/Qwen3-0.6B
+model_params_b: 0.6
+data_version: data-v1.1+silver
+seq_len: 1024
+seed: 13
+data:
+  train: {redocred_train_clean: all, synthetic_train: all, silver_train: all}
+  eval: {redocred_dev: 150, synthetic_dev: 100}
+lora: {r: 16, alpha: 32, dropout: 0.05, target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]}
+lr: 2.0e-4
+epochs: 2
+warmup_steps: 30
+logging_steps: 10
+eval_steps: 100
+save_steps: 50
+save_total_limit: 3
+output_dir: checkpoints/distill_seq
+sync_dir: null
+overrides: {precision: fp16, load_dtype: fp32}   # = EXP-005 on the T4, on every GPU: fair comparison + safe resume across GPU types (D-027)

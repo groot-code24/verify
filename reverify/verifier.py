@@ -35,6 +35,12 @@ def contains(hay: str, needle: str) -> bool:
     return bool(needle) and f" {needle} " in f" {hay} "
 
 
+# A bare pronoun or generic reference is never a valid argument: it cannot be resolved by a reader of the output.
+# Needed for EDGAR 10-K text ("we acquired X", "the Company").
+PRONOUNS = {"we", "us", "our", "i", "me", "he", "him", "his", "she", "her", "it", "its", "they", "them", "their",
+            "company", "firm", "group", "corporation", "registrant", "this company", "our company"}
+
+
 @dataclass
 class VerifyResult:
     kept: list = field(default_factory=list)
@@ -55,6 +61,8 @@ def verify(rels: list[dict], sents: list[str], onto: Ontology | None = None,
             res.dropped.append((r, "missing_field")); continue
         if norm(s) == norm(o):
             res.dropped.append((r, "self_relation")); continue
+        if norm(s) in PRONOUNS or norm(o) in PRONOUNS:
+            res.dropped.append((r, "pronoun_argument")); continue
         if not contains(text_n, norm(s)) or not contains(text_n, norm(o)):
             res.dropped.append((r, "entity_not_in_text")); continue
         ev = r.get("ev", [])

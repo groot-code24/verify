@@ -1,6 +1,8 @@
 # Plan: transfer learning + teacher→student distillation to beat Claude Opus 5.5 on RE-Verify's task
 
-_Written 2026-11-20. Status: **plan only — nothing below has been run.** Every phase has a hypothesis, a pre-registered
+_Written 2026-11-20. **Implemented** as `reverify/pipeline.py` + `notebooks/RE_Verify_Colab.ipynb`, with free-tier adaptations in DECISIONS.md D-022: one 4B teacher, no second teacher, automatic Gate Q, optional human audit. Status: rehearsed on CPU (EXP-008), not yet run on a T4._
+
+_Original plan text: Every phase has a hypothesis, a pre-registered
 keep/reject rule, and a gate. A phase that fails its gate stops the plan for re-planning; it is never reinterpreted
 as a success._
 
@@ -122,7 +124,7 @@ Qwen2.5-3B is *not* Apache-2.0 and is excluded.
 - Publish whatever the result is. If RE-Verify wins on Re-DocRED but not on the challenge set, the model card says exactly that.
 
 ### Phase 9 — Publish
-Follow `docs/KAGGLE_COLAB_GUIDE.md` Part D. The model card is generated from the Phase 8 result files. Afterwards,
+Follow `docs/COLAB_RUNBOOK.md` §6. The model card is generated from the Phase 8 result files. Afterwards,
 publish `challenge_v1.jsonl` (its sha256 is already public).
 
 ## 4. Budget and order (estimates; measured values replace them in EXPERIMENT_LOG.md)

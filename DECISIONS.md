@@ -4,7 +4,7 @@ Each entry: problem → options → choice → evidence → status. Newest last.
 
 ## D-001 Training happens on free cloud GPUs; this machine does data, CPU inference and pilots (2026-11-20)
 - **Measured:** Ryzen 3 7320U (4C/8T), 7.3 GB RAM with ~0.7 GB available during the session, AMD iGPU (no CUDA), 125 GB free on D:, 9.7 GB on C:.
-- **Choice:** Full LoRA runs go through `notebooks/train_gpu.ipynb` on Kaggle/Colab. Locally: data pipeline, GGUF CPU inference/benchmarks, and a 135M-parameter CPU pilot that proves the mechanics.
+- **Choice:** Full LoRA runs go through the GPU notebook (now `notebooks/RE_Verify_Colab.ipynb`, D-021). Locally: data pipeline, GGUF CPU inference/benchmarks, and a 135M-parameter CPU pilot that proves the mechanics.
 - **Consequence:** Gates 4–8 need the user to run the notebook (no Kaggle/Colab credentials here).
 
 ## D-002 Datasets: Re-DocRED (+ DocRED relation info) as the real-data backbone; TACRED excluded (2026-11-20)
@@ -70,7 +70,7 @@ Each entry: problem → options → choice → evidence → status. Newest last.
 ## D-015 Benchmark protocol v1.1: lenient *unique* entity matching is primary; strict is also reported (2026-11-20)
 - Decided before any test-set evaluation of any system (no test numbers exist yet), so it cannot favour anyone. Applies identically to every system. Rationale: F-009.
 
-## D-016 Linux runtime pins llama-cpp-python 0.3.19 (prebuilt CPU wheel); Windows dev box stays on 0.3.20 (2026-11-20)
+## D-016 ~~Linux runtime pins llama-cpp-python 0.3.19~~ (superseded by D-025: those wheels need musl, F-031)
 - The wheel index has no 0.3.20 Linux wheel. Source builds on Kaggle/Spaces take 10+ min and can time out.
 
 ## D-017 Licence: Apache-2.0 for code and released weights (2026-11-20)
@@ -88,3 +88,144 @@ Each entry: problem → options → choice → evidence → status. Newest last.
 ## D-020 Opus 5.5 is measured, never used as a training-data source (2026-11-20)
 - Anthropic's terms restrict using Claude outputs to develop competing models. No Opus output is used as a label, filter or training example.
 - Teachers are open Apache-2.0 models; silver data is audited by a human.
+
+## D-021 One self-contained Colab notebook + resumable 17-stage pipeline; the Kaggle path is retired (2026-11-20)
+- `notebooks/RE_Verify_Colab.ipynb` embeds the code (sha256-checked zip; never the private test set) and runs `reverify.pipeline`.
+- All state lives in one private HF repo, so several free Colab accounts can continue the same project. A single-runner lock with heartbeat prevents two sessions at once.
+- Heavy stages run as subprocesses, which releases GPU memory between stages and avoids runtime restarts after pip installs.
+
+## D-022 Free-tier adaptations of the distillation plan (2026-11-20)
+- One teacher (Qwen3-4B QLoRA). The 8B teacher and the second-family agreement teacher are dropped: they would roughly double GPU time on free T4s.
+- Silver voting: 4 samples, keep ≥ 3/4, drop docs with any 2/4 key.
+- Gate Q is automatic: the same procedure on gold dev docs must reach ≥ 0.80 precision. The human audit CSV is optional.
+- Corpus: 6k Wikipedia + 2k EDGAR.
+- Gate T compares the teacher with the student (+3 F1 points). An Opus dev score is reported when available but does not stop the pipeline.
+
+## D-023 `challenge_dev_v1` (56 hand-written items) for model selection and gates (2026-11-20)
+- Same categories as `challenge_v1`, with disjoint names. Used for evaluation only, never for training.
+- Written in a Claude session (see D-020 for the training-data rule, which this does not touch).
+
+## D-024 Dev evaluation on GPU with transformers; llama.cpp on CPU only for export and the final test (2026-11-20)
+- Colab free tier has 2 vCPUs. CPU dev evaluation of every candidate would cost hours.
+- Dev latency numbers are therefore not deployment latency. Deployment latency comes only from llama.cpp runs.
+
+## D-025 One llama-cpp-python release everywhere: 0.3.36, converter pinned to its vendored llama.cpp commit (2026-11-20)
+- Supersedes D-016. 0.3.36 (released 2026-10-01) ships glibc `manylinux2014` CPU wheels (checked: no musl dependency) and a
+  Windows wheel. Notebook, Space, requirements and the dev box all use it. `--only-binary` prevents slow source builds.
+- `reverify/export.py` holds `LLAMA_CPP_PY_VERSION` and `LLAMA_CPP_COMMIT` (0c1e5709…, the `vendor/llama.cpp` submodule of
+  v0.3.36). The export stage checks out that exact commit for `convert_hf_to_gguf.py`, so the converter never writes a
+  GGUF the runtime cannot read. Checked via the GitHub API: Qwen3ForCausalLM is registered there; `--outfile/--outtype f16` unchanged.
+- Verified locally on 0.3.36: Q8_0→Q4_0 = 381.6 MB (same as on 0.3.20), Q4_K_M = 396.7 MB, load + generate with and without grammar.
+
+## D-026 Private test scored on the 76 unexposed items; prompt/demo examples never use evaluation entities (2026-11-22)
+- **Why:** the public GitHub repo (commit ac6eb7b) contains private test content: the Space demo used the sentences of
+  ch-001/023/042, two ontology examples were sentences of ch-074, and test cases/docstrings used gold entity names of 20
+  more items (F-036). Pushed history stays public, so those items are no longer a clean held-out test.
+- **Rule (mechanical, `scripts/check_test_exposure.py`):** an item is exposed if any sentence (>= 20 chars) or gold entity
+  name (>= 4 chars) appears in any file of any commit or in the publishable tree. Exposed: 24 items. They are excluded by id
+  in `load_eval_docs`, so RE-Verify, Opus and every re-score use the same 76 items. The test file itself is unchanged
+  (sha256 86efe21d...).
+- **Decided before any real test-set evaluation** (only the CPU rehearsal's toy model ran on 3 items, F1 0.0), so it cannot
+  favour any system. The full-100 number is not reported: 24 items are known to be contaminated.
+- Ontology examples (in the Opus prompt) also put ch-074's answers in front of Opus, and "YouTube is a subsidiary of Google"
+  sat next to abstention items about Google/YouTube. All examples now use entities found in no evaluation set
+  (`test_f036_examples_never_use_entities_from_evaluation_sets`). The data build is unaffected (hashes unchanged).
+- Before every push: `python scripts/check_test_exposure.py` must pass. If a future push exposes more items, rerun it
+  with `--write` before any final-test run, never after.
+
+
+## D-027 Paid Colab GPUs (L4/A100) may run the remaining stages; only speed may change (2026-11-24)
+- **Why:** the owner now has a Colab paid plan. L4 (~22 GB) or A100 (40/80 GB) GPUs and High-RAM runtimes may run any GPU
+  stage, possibly alternating with free T4 sessions on the same progress.
+- **What adapts:** the generation batch of teacher labeling and top-k logits (x2 on >= 20 GB, x4 on >= 35 GB GPU memory,
+  `gen_scale`). Same documents, prompts, sampling settings and fp16 teacher weights on every GPU; top-k now halves its
+  batch on out-of-memory and the rows are identical (`test_topk_out_of_memory_halves_the_batch_with_identical_rows`).
+- **What is fixed:** distillation training uses the student baseline's precision on every GPU (fp32 weights, fp16
+  autocast; `overrides` in both distill configs). Otherwise L4/A100 would pick bf16, so a distilled student would differ
+  from the baseline in precision as well as in training data, and a run resumed on another GPU type would switch
+  precision halfway. Micro-batch still adapts to GPU memory with a constant effective batch (as the OOM back-off already
+  does). Dev-evaluation batch sizes are unchanged. The dev sets, gates, selection rule and frozen test are unchanged.
+- CPU stages (14-17) keep `threads: 2`, so the reported CPU latency is measured the same way on any runtime.
+
+## D-028 Untuned Qwen 0.6B-2B baselines, pre-registered after RE-Verify's Re-DocRED test run (2026-11-25)
+- **Question (owner):** would an untuned Qwen model of 0.6B-2B parameters beat RE-Verify?
+- **Fixed in `configs/baselines_qwen.yaml` before any run:** Qwen3-0.6B, Qwen3-1.7B (no thinking), Qwen2.5-1.5B-Instruct;
+  full prompt (definitions + one example, as Opus gets), fp16 on a GPU, 768 new tokens, same verifier, same dev subsets
+  and the same frozen test sets, same claim rule (`report.verdict`).
+- **Test-set use is safe:** baselines touch the test sets only after RE-Verify's final test is done (`planned_sets`),
+  and nothing about RE-Verify changes afterwards. EXP-002 already measured untuned Qwen3-0.6B at Re-DocRED dev F1 0.000
+  (40 docs, GGUF); this repeats it on the full dev subsets and the test, and adds the 1.5B/1.7B models.
+- Run: notebook cell 9 (`RUN_BASELINES = True`) or `python -m reverify.pipeline baselines ...` on any GPU.
+
+## D-029 Deployed runtime: sentence windows for long documents, chosen on dev data only (2026-11-26)
+- **Why:** on the Re-DocRED final test, 21.2% of answers were cut off at 512 tokens (parse_ok 0.788); a cut-off answer
+  loses every relation after the cut. The frozen test result stays as recorded and is never re-run (protocol).
+- **What:** `reverify.engine.Engine`, mode `auto`: a document that fits n_ctx=2048 and finishes is read exactly as in
+  the final test; otherwise it is read in 8-sentence windows (overlap 2; documents of ≤ 8 sentences in halves),
+  evidence ids are mapped back, duplicates merged, then the same verifier runs. The CLI, local server, demo Space and
+  the evaluation all use this one class.
+- **Decision rule (pre-registered, dev only):** `auto` is deployed if its mean selection F1 (redocred_dev:150,
+  challenge_dev_v1) is not lower than `plain` and its unsupported rate on redocred_dev is not worse by more than 0.02.
+- **Held-out measurement:** the 349 Re-DocRED dev documents outside the seeded 150-doc subset were never used for any
+  decision (`redocred_dev_holdout`). Both runtimes and the untuned Qwen baselines (D-028 amendment, before any baseline
+  run) are measured there, so the deployed configuration has an honest held-out number. It is not called the final test.
+- RAM: peak resident memory is recorded for every llama.cpp run (`meta.peak_rss_mb`).
+
+## D-030 CPU head-to-head with the Qwen baselines; opt-in low-RAM KV cache; Opus paused (2026-11-26)
+- **Owner request:** run on CPU, use less RAM and be faster than Qwen 0.6B-2B; no Opus comparison for now.
+- **Opus paused:** `RUN_OPUS` stays False; the report says Opus is not part of this phase. Nothing about Opus is claimed.
+- **CPU head-to-head (`configs/baselines_qwen.yaml` `cpu_bench`, fixed before any run):** RE-Verify as deployed (the
+  `runtime` stage's choice, short prompt) and the three untuned Qwen models (full prompt, no thinking for Qwen3), every
+  one a q4_k_m GGUF converted at the same pinned llama.cpp commit, llama.cpp, 2 threads, greedy, no grammar, at most
+  512 output tokens, on the same 50 seeded held-out Re-DocRED dev documents (never a test set), one process each.
+  Speed claim only if the paired-bootstrap CI95 of the mean per-doc latency difference is entirely above 0; peak RAM
+  reported as measured; F1 on 50 documents is supporting evidence (the GPU baselines remain the accuracy comparison).
+- **Low-RAM option:** `--kv-cache q8_0` (flash attention + q8_0 K/V cache). Measured locally on an untuned Qwen3-0.6B
+  GGUF: peak memory −~100 MB at n_ctx 2048, but greedy outputs changed on 3/3 test texts. So it is opt-in, never the
+  default and never the tested configuration; its accuracy is measured as one row of the CPU head-to-head.
+- **Rejected:** prompt-lookup speculative decoding. In llama-cpp-python 0.3.36 it forces `logits_all` (an
+  n_ctx × 151,936 float array, >1 GB at n_ctx 2048) and crashed with a shape error in a local test.
+- **Claim-rule clarification (before any baseline run):** a competitor that makes no predictions on a set has no
+  unsupported rate (0/0, stored as 0); condition 2 does not apply to it (`report.verdict(other_pred=0)`). With one or
+  more predictions the rule is unchanged. Without this, a silent baseline would block every verdict at any F1 gap.
+- **No promise of the outcome:** each set is reported with its verdict, including "not demonstrated" or "Qwen better".
+
+## D-031 Release format for v1.0 (2026-11-26)
+- **Results that allow it:** CPU head-to-head (D-030): claim rule met against all three untuned Qwen models (F1 0.414
+  vs 0.000 / 0.054 / 0.000), lower peak RAM than each, faster than Qwen3-1.7B and Qwen2.5-1.5B; speed vs Qwen3-0.6B
+  not demonstrated (mean 20.0 vs 20.6 s). The q8_0 KV-cache option measured worse (F1 0.344, slower): not recommended.
+- **One model repo:** tested `reverify-q4_k_m.gguf` + q5_k_m / q8_0 (the other sizes that passed the export rule,
+  rebuilt by the same export procedure) + merged fp16 safetensors for `transformers` + `adapter/` + `eval/*.json`.
+  Engine.from_hub keeps working; `library_name: transformers`, GGUF files are detected by the Hub.
+- **model-index** only from the FINAL_* runs (the frozen test). The untuned-Qwen tables are copied from the report,
+  verdicts included; the card claims nothing beyond them. Opus: "not part of this release".
+- **Order:** cell 9 (GPU baselines incl. test sets) → GitHub push + tag v1.0.0 → private HF publish → review gate →
+  public. Plan: docs/LAUNCH_PLAN.md.
+
+## D-032 Untuned Qwen3-4B added; tokens/s measured (2026-11-27, before any Qwen3-4B run)
+- **Owner question:** does RE-Verify beat Qwen 0.6B *and* 4B, and how many tokens/s does it reach on a CPU?
+- **Already measured (cell 9, D-028):** RE-Verify won every set against all three untuned 0.6B-1.7B models: dev
+  (3 sets), held-out (349 docs) and the frozen test (Re-DocRED 500, challenge_v1 76); 15/15 cells "claim rule met".
+- **Amendment:** `Qwen/Qwen3-4B` (untuned, no-think) appended to `configs/baselines_qwen.yaml` with the same prompt,
+  decoding, sets and claim rule; batch 4 (memory only; greedy outputs do not depend on it). The existing rows and their
+  results are unchanged. It also enters the CPU head-to-head (q4_k_m, 2 threads, 50 held-out docs).
+- **Our own fine-tuned Qwen3-4B teacher is not a baseline:** it is better than RE-Verify on dev (selection F1 0.660
+  vs 0.568) and RE-Verify is distilled from it. It is reported as the accuracy ceiling, never as "beaten".
+- **Tokens/s:** `reverify/speed.py` reads llama.cpp's own counters (prompt reading vs answer writing separately) on one
+  fixed synthetic text, the same for every model; results in `results/speed/` (not `results/runs/`), a column in the
+  CPU table, and in `re-verify bench`. Reported as measured; no speed target is promised.
+- **Not adopted (owner targets that conflict with each other or with physics, see the reply of 2026-11-27):** a 2B
+  model in 300 MB (needs ~1.2 bits/weight); 500 written tokens/s on any CPU (memory-bandwidth bound: a 400 MB model
+  on 2 threads writes tens of tokens/s); "best in reasoning and math" (a different task with different training data
+  and benchmarks; RE-Verify is a relation extractor). The q4_0 file (382 MB) already failed the export rule.
+
+## D-033 Public model name: BHIMM (2026-11-27, owner)
+- **Model** (Hub repo, card title, demo, GGUF files) is called **BHIMM**: `<HF_USER>/BHIMM-0.6B`, Space
+  `<HF_USER>/BHIMM-demo`, files `BHIMM-0.6B-Q4_K_M.gguf` / `-Q5_K_M` / `-Q8_0`. The size suffix follows the base model
+  (Qwen3-0.6B) so nobody mistakes it for a larger model.
+- **Renamed, not changed:** `publish_hf.published_name()` only renames the tested `reverify-q4_k_m.gguf` at upload;
+  the bytes are identical, so every measured number still applies. `Engine.DEFAULT_GGUF` follows the new name.
+- **Unchanged:** the code (`reverify` package, `re-verify` CLI, GitHub repo, internal run ids, the pipeline report).
+  The card says "built with the RE-Verify pipeline", like a model named differently from its training code.
+- Hub search on 2026-11-27: no model named BHIMM. Note: "BHIM" is an existing Indian payments brand (NPCI); the
+  owner should check the name for trademark conflicts before a public launch.

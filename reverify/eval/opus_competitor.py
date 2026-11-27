@@ -54,7 +54,7 @@ def record(msg, dt: float, effort: str) -> dict:
 
 def run_sync(client, docs, done, raw_path, effort):
     import anthropic
-    with open(raw_path, "a", encoding="utf-8") as f:
+    with open(raw_path, "a", encoding="utf-8", newline="\n") as f:
         for i, d in enumerate(docs):
             if d["id"] in done:
                 continue
@@ -79,11 +79,11 @@ def run_batch(client, docs, done, raw_path, effort, state_path: Path):
         b = client.messages.batches.create(
             requests=[{"custom_id": d["id"], "params": build_params(d, effort)} for d in todo])
         state = {"batch_id": b.id}
-        state_path.write_text(json.dumps(state))  # resumable: re-running polls the same batch
+        state_path.write_text(json.dumps(state), encoding="utf-8", newline="\n")  # resumable: re-running polls the same batch
         print("submitted batch", b.id, flush=True)
     while client.messages.batches.retrieve(state["batch_id"]).processing_status != "ended":
         time.sleep(60)
-    with open(raw_path, "a", encoding="utf-8") as f:
+    with open(raw_path, "a", encoding="utf-8", newline="\n") as f:
         for r in client.messages.batches.results(state["batch_id"]):  # any order: key by custom_id
             if r.result.type != "succeeded":
                 o = {"raw": "", "relations": [], "parse_ok": False, "latency_s": 0.0, "prompt_tokens": 0,
@@ -124,7 +124,7 @@ def main():
                    "date": time.strftime("%Y-%m-%d %H:%M")}
     out = ROOT / "results" / "runs" / f"{a.run_id}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(res, indent=2))
+    out.write_text(json.dumps(res, indent=2), encoding="utf-8", newline="\n")
     print(json.dumps({k: res[k]["micro_f1"] for k in ("A_raw", "B_verifier", "B+_verifier_hedge")}), res["meta"])
 
 

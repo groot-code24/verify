@@ -1,81 +1,63 @@
 """RE-Verify demo (Hugging Face Space, CPU).
 
-Runs the SAME pipeline as the evaluation: reverify.format prompt -> llama.cpp GGUF -> parse_output ->
-deterministic verifier -> public JSON with exact evidence sentences.
-Configuration via Space variables: MODEL_REPO, GGUF_FILE, NO_THINK ("1" for Qwen3 bases), N_THREADS.
+Runs the deployed runtime itself (reverify.engine.Engine): the same prompt, decoding, sentence windows and
+deterministic verifier as the published evaluation. Configuration via Space variables: MODEL_REPO, GGUF_FILE,
+NO_THINK ("1" for Qwen3 bases), MODE (plain/auto), N_CTX, WINDOW, OVERLAP, HEDGE, N_THREADS.
 """
-import json
 import os
-import time
 
 import gradio as gr
-from huggingface_hub import hf_hub_download
-from llama_cpp import Llama
 
-from reverify.format import parse_output, split_sentences, system_prompt, to_public_json, user_prompt
-from reverify.verifier import verify
+from reverify.engine import Engine, peak_rss_mb
+from reverify.format import split_sentences
 
 MODEL_REPO = os.environ.get("MODEL_REPO", "{{MODEL_REPO}}")
 GGUF_FILE = os.environ.get("GGUF_FILE", "{{GGUF_FILE}}")
-NO_THINK = os.environ.get("NO_THINK", "{{NO_THINK}}") == "1"
-N_THREADS = int(os.environ.get("N_THREADS", "2"))
-
-t0 = time.perf_counter()
-MODEL_PATH = hf_hub_download(MODEL_REPO, GGUF_FILE)
-LLM = Llama(model_path=MODEL_PATH, n_ctx=4096, n_threads=N_THREADS, verbose=False, seed=0)
-LOAD_S = time.perf_counter() - t0
-SYSTEM = system_prompt(with_definitions=False)
-MAX_SENTS = 40
+ENGINE = Engine.from_hub(
+    MODEL_REPO, GGUF_FILE, mode=os.environ.get("MODE", "{{MODE}}"), n_ctx=int(os.environ.get("N_CTX", "{{N_CTX}}")),
+    window=int(os.environ.get("WINDOW", "{{WINDOW}}")), overlap=int(os.environ.get("OVERLAP", "{{OVERLAP}}")),
+    no_think=os.environ.get("NO_THINK", "{{NO_THINK}}") == "1", threads=int(os.environ.get("N_THREADS", "2")),
+    hedge_filter=os.environ.get("HEDGE", "{{HEDGE}}") == "1")
+MAX_SENTS = 60
 
 EXAMPLES = [
-    "Halvorsen Robotics was founded by Ingrid Halvorsen in 2011. The company is headquartered in Oslo. "
-    "Last year it acquired the drone maker Skyfin.",
-    "Nexaline Corp is considering purchasing the lender Fairbridge Credit. Analysts expect a decision in May.",
-    "Tidepool Health raised $20 million in a round led by Orchid Ventures. Orchid Ventures does not own Tidepool Health.",
+    # Never take examples from an evaluation set (F-036): checked against every benchmark and dev set.
+    "Daniel Ek and Martin Lorentzon founded Spotify in 2006. Melanie Perkins is the chief executive officer of Canva. "
+    "Atlassian acquired Trello in 2017.",
+    "Siemens is reportedly considering an investment in a robotics startup. Analysts expect a decision in May.",
+    "Sequoia Capital led a funding round in Stripe. Sequoia Capital does not own Stripe.",
 ]
-
-
-def prompt(sents):
-    p = f"<|im_start|>system\n{SYSTEM}<|im_end|>\n<|im_start|>user\n{user_prompt(sents)}<|im_end|>\n<|im_start|>assistant\n"
-    return p + ("<think>\n\n</think>\n\n" if NO_THINK else "")
 
 
 def extract(text: str, hedge_filter: bool):
     sents = split_sentences(text)[:MAX_SENTS]
-    if not sents:
-        return {"relations": [], "abstain": True}, "", ""
-    t = time.perf_counter()
-    out = LLM.create_completion(prompt(sents), max_tokens=512, temperature=0.0, top_k=1, stop=["<|im_end|>"])
-    dt = time.perf_counter() - t
-    raw = out["choices"][0]["text"]
-    rels, _ = parse_output(raw)
-    res = verify(rels, sents, hedge_filter=hedge_filter)
-    public = to_public_json(res.kept, sents)
-    dropped = "\n".join(f"- {r.get('s')} {r.get('r')} {r.get('o')}  ->  dropped: {why}" for r, why in res.dropped) or "(none)"
+    out = ENGINE.extract(sents, hedge_filter=hedge_filter or None)
+    m = out.pop("meta")
     numbered = "\n".join(f"[{i}] {s}" for i, s in enumerate(sents))
-    info = (f"{len(sents)} sentences | {dt:.1f} s | {out['usage']['completion_tokens']} output tokens | "
-            f"model load {LOAD_S:.1f} s\n\nSentences as the model saw them:\n{numbered}\n\nVerifier drops:\n{dropped}")
-    return public, raw, info
+    info = (f"{m['sentences']} sentences | {m.get('latency_s', 0):.1f} s | {m.get('windows', 0)} window(s) | "
+            f"{m.get('dropped_by_verifier', 0)} relation(s) dropped by the verifier | model load {ENGINE.load_s} s | "
+            f"peak RAM {peak_rss_mb()} MB\n\nSentences as the model saw them:\n{numbered}")
+    return out, info
 
 
-with gr.Blocks(title="RE-Verify") as demo:
+with gr.Blocks(title="{{MODEL_NAME}}") as demo:
     gr.Markdown(
-        "# RE-Verify\nEvidence-grounded relation extraction with a compact model on CPU. "
+        "# {{MODEL_NAME}}\nEvidence-grounded relation extraction with a compact model on CPU. "
         "Only relations the text **explicitly** states are returned, each with its evidence sentence. "
         "Speculative, planned, negated or implied relations should be omitted. "
-        f"Model: `{MODEL_REPO}/{GGUF_FILE}`. Research prototype — see the model card for measured accuracy and limits.")
+        f"Model: `{MODEL_REPO}/{GGUF_FILE}`, runtime `{ENGINE.mode}`. "
+        "Research prototype — see the model card for measured accuracy and limits.")
     with gr.Row():
         with gr.Column():
             inp = gr.Textbox(label="Text", lines=8, placeholder="Paste a paragraph (English).")
-            hedge = gr.Checkbox(label="Drop relations whose only evidence contains hedge/negation cues", value=False)
+            hedge = gr.Checkbox(label="Also drop relations whose only evidence contains hedge/negation cues", value=False)
             btn = gr.Button("Extract", variant="primary")
             gr.Examples(EXAMPLES, inputs=inp)
         with gr.Column():
             out_json = gr.JSON(label="Verified relations")
             with gr.Accordion("Details", open=False):
                 out_info = gr.Textbox(label="Run info", lines=10)
-                out_raw = gr.Textbox(label="Raw model output", lines=4)
-    btn.click(extract, [inp, hedge], [out_json, out_raw, out_info])
+    btn.click(extract, [inp, hedge], [out_json, out_info])
 
 if __name__ == "__main__":
     demo.launch()

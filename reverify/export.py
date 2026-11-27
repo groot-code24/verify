@@ -19,6 +19,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Runtime and converter are pinned together (FAILURES.md F-031): the GGUF converter comes from the exact llama.cpp
+# commit vendored by this llama-cpp-python release, so files it writes are always readable by the runtime.
+# 0.3.36 ships glibc (manylinux) Linux wheels; every 0.3.19 Linux wheel was linked against musl and cannot load on
+# Colab or Hugging Face Spaces.
+LLAMA_CPP_PY_VERSION = "0.3.36"
+LLAMA_CPP_COMMIT = "0c1e57098bba43ac29e6e3b677cdceebdd22334f"  # vendor/llama.cpp submodule at llama-cpp-python v0.3.36
+
 QTYPES = {"q8_0": "LLAMA_FTYPE_MOSTLY_Q8_0", "q4_0": "LLAMA_FTYPE_MOSTLY_Q4_0", "q4_k_m": "LLAMA_FTYPE_MOSTLY_Q4_K_M",
           "q5_k_m": "LLAMA_FTYPE_MOSTLY_Q5_K_M", "q3_k_m": "LLAMA_FTYPE_MOSTLY_Q3_K_M", "q2_k": "LLAMA_FTYPE_MOSTLY_Q2_K"}
 
@@ -79,7 +86,7 @@ def main():
     files = [f16] + [quantize(f16, q) for q in a.quants]
     pkg = {p.name: {"bytes": p.stat().st_size, "mb": round(p.stat().st_size / 1e6, 1),
                     "sha256": hashlib.sha256(p.read_bytes()).hexdigest()} for p in files}
-    (out / "PACKAGE.json").write_text(json.dumps(pkg, indent=1))
+    (out / "PACKAGE.json").write_text(json.dumps(pkg, indent=1), encoding="utf-8", newline="\n")
     print(json.dumps(pkg, indent=1))
 
 

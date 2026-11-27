@@ -1,0 +1,42 @@
+# Pre-registered 2026-11-25 (DECISIONS.md D-028), BEFORE any of these models was run on dev or test data in this setup.
+# Question: does an untuned Qwen model of 0.6B-2B parameters (D-032: and 4B) beat RE-Verify on our task?
+# Fixed here and not changed after seeing results: models, prompt, decoding, sets, claim rule.
+models:
+  - {tag: BASE_qwen3-0.6b, base: Qwen/Qwen3-0.6B, no_think: true}
+  - {tag: BASE_qwen3-1.7b, base: Qwen/Qwen3-1.7B, no_think: true}
+  - {tag: BASE_qwen2.5-1.5b-instruct, base: Qwen/Qwen2.5-1.5B-Instruct, no_think: false}
+  # Amendment D-032, 2026-11-27, BEFORE Qwen3-4B was run anywhere in this setup: the same question for an untuned 4B
+  # model (same prompt, decoding, sets, claim rule; the rows above are unchanged). batch 4: 4B fp16 + KV cache fits a
+  # 15 GB T4 (hf_eval halves the batch on OOM anyway); the batch size does not change greedy outputs.
+  - {tag: BASE_qwen3-4b, base: Qwen/Qwen3-4B, no_think: true, batch: 4}
+# Generous to the baselines: the full prompt (relation definitions + one worked example, as Opus gets), fp16 on a GPU,
+# 768 new tokens (RE-Verify gets 512 on a 2-thread CPU in its q4_k_m GGUF form), and the same verifier (pipeline B).
+prompt: full
+max_new_tokens: 768
+batch: 16
+dev: true    # the pipeline's dev sets (same seeded subsets as every other model)
+holdout: true  # amendment 2026-11-26, before any baseline run: the 349 held-out Re-DocRED dev docs on which the
+               # deployed runtime is measured (D-029), so 'better than Qwen' is tested on what is deployed
+test: true   # the frozen final test sets; only after RE-Verify's final test is done, so it cannot influence it
+# Claim rule (docs/benchmark_protocol.md): RE-Verify wins a set only if the paired-bootstrap CI95 of the F1 difference is
+# entirely above 0 and its unsupported rate is not worse by more than 0.02. Otherwise: "Qwen better" (CI entirely
+# below 0) or "not demonstrated".
+
+# ---------------------------------------------------------------------------------------------------------------------
+# CPU head-to-head (D-030), pre-registered 2026-11-26 BEFORE any of these runs. Question: on the same CPU, with the same
+# runtime, which model is faster and needs less RAM - and is RE-Verify still more accurate there?
+# Every model: q4_k_m GGUF converted at the same pinned llama.cpp commit, llama.cpp, 2 threads, greedy, no grammar, the
+# same 50 held-out Re-DocRED dev documents (never used for any decision; never a test set), the same output budget.
+# Baselines get the full prompt (definitions + one example); RE-Verify runs as deployed (its own short prompt, the
+# runtime chosen by the `runtime` stage). Each system runs in its own process, so peak RAM is per system.
+cpu_bench:
+  set: {redocred_dev_holdout: 50}
+  quant: q4_k_m
+  threads: 2
+  max_tokens: 512
+  n_ctx_baselines: 4096     # room for the full prompt + a long document + 512 tokens
+  low_ram_row: true         # also RE-Verify with the opt-in q8_0 KV cache (reported, never the default)
+# Speed claim: "RE-Verify faster" only if the paired-bootstrap CI95 (1,000 resamples over documents) of the mean per-doc
+# latency difference (baseline - RE-Verify) is entirely above 0. RAM: peak resident memory of each process, reported
+# as measured (one run each). Accuracy on these 50 documents uses the same claim rule as above; it is underpowered and
+# reported as supporting evidence only - the GPU baseline runs above are the accuracy comparison.

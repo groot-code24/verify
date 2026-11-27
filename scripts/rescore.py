@@ -30,7 +30,7 @@ def rescore(run_path: Path) -> dict | None:
     new = evaluate_outputs(docs, outputs)
     new["meta"] = {**meta, "rescored_with": "scorer v1.1 (lenient unique match, token-bounded grounding)"}
     new["previous_scores"] = {k: res[k]["micro_f1"] for k in ("A_raw", "B_verifier", "B+_verifier_hedge")}
-    run_path.write_text(json.dumps(new, indent=2))
+    run_path.write_text(json.dumps(new, indent=2), encoding="utf-8", newline="\n")
     return new
 
 

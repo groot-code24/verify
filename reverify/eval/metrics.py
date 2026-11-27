@@ -6,8 +6,8 @@ post-processing the system applies. The scorer never looks at system identity.
 Matching (match="lenient", the primary mode since protocol v1.1): a predicted argument resolves to
 every gold entity with a mention whose normalized form equals the prediction. If none does, it resolves
 to the single entity (unique, else no match) whose mention is contained in the prediction with at most
-3 extra tokens ("Kestrel electric scooter" -> "Kestrel"), or, for predictions of >= 2 tokens, whose
-mention contains the prediction at token boundaries ("Ardent Labs" inside "Ardent Labs Inc").
+3 extra tokens ("Pelican electric scooter" -> "Pelican"), or, for predictions of >= 2 tokens, whose
+mention contains the prediction at token boundaries ("Quillon Labs" inside "Quillon Labs Inc").
 Single-token predictions never match by containment, so "Labs" or "Inc" cannot score.
 match="strict" = exact normalized equality only. Both are reported. A prediction is a TP if any resolved
 (subject, relation, object) is an unmatched explicit gold triple (both orders for symmetric

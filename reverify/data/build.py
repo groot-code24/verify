@@ -84,7 +84,7 @@ def entity_overlap(train: list[dict], test: list[dict]) -> float:
 
 def write(docs: list[dict], name: str) -> str:
     p = OUT / f"{name}.jsonl"
-    with open(p, "w", encoding="utf-8") as f:
+    with open(p, "w", encoding="utf-8", newline="\n") as f:
         for d in docs:
             f.write(json.dumps(d, ensure_ascii=False) + "\n")
     return hashlib.sha256(p.read_bytes()).hexdigest()
@@ -136,7 +136,7 @@ def main():
     report["entity_name_overlap_train_to_test"] = {
         "redocred_test": entity_overlap(splits["train"], splits["test"]),
         "challenge_v1": entity_overlap(splits["train"] + syn_tr, ch)}
-    (OUT / "DATASET_REPORT.json").write_text(json.dumps(report, indent=2))
+    (OUT / "DATASET_REPORT.json").write_text(json.dumps(report, indent=2), encoding="utf-8", newline="\n")
     print(json.dumps({k: report[k] for k in ("validation", "leakage", "entity_name_overlap_train_to_test", "synthetic")}, indent=1))
 
 

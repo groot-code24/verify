@@ -34,7 +34,7 @@ def banned_name_hashes() -> set[str]:
     otherwise from the published hash list."""
     if available():
         hashes = {name_hash(n) for d in load_challenge() for e in d["entities"] for n in e["names"]}
-        ENTITY_HASHES.write_text("\n".join(sorted(hashes)) + "\n", encoding="utf-8")
+        ENTITY_HASHES.write_text("\n".join(sorted(hashes)) + "\n", encoding="utf-8", newline="\n")
         return hashes
     if ENTITY_HASHES.exists():
         return {l.strip() for l in ENTITY_HASHES.read_text(encoding="utf-8").splitlines() if l.strip()}

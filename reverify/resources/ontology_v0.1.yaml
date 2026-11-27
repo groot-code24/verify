@@ -17,8 +17,8 @@ relations:
     subject: [PER, ORG]
     object: [ORG]
     symmetric: false
-    positive: ["Elon Musk founded SpaceX in 2002.", "SpaceX was co-founded by Elon Musk."]
-    negative: ["Musk is the CEO of Tesla (not a founding statement).", "Musk plans to found a new company."]
+    positive: ["Daniel Ek and Martin Lorentzon founded Spotify in 2006.", "Spotify was co-founded by Martin Lorentzon."]
+    negative: ["Roland Busch is the CEO of Siemens (not a founding statement).", "Ek plans to found a new company."]
     confusable_with: [EXECUTIVE_OF, EMPLOYEE_OF, OWNS]
     temporal: "Founding is a completed event; future/planned founding is not FOUNDER_OF."
     sources: {docred: ["P112^-1"]}
@@ -28,7 +28,7 @@ relations:
     subject: [PER]
     object: [ORG]
     symmetric: false
-    positive: ["Gwynne Shotwell is the president and COO of SpaceX.", "The board is chaired by Jane Roe."]
+    positive: ["Melanie Perkins is the chief executive officer of Canva.", "The board is chaired by Jane Roe."]
     negative: ["Jane Roe is an engineer at Acme (EMPLOYEE_OF).", "Roe is rumored to become CEO."]
     confusable_with: [EMPLOYEE_OF, FOUNDER_OF]
     temporal: "Former office holders still satisfy v0.1 when the text states they held the office."
@@ -39,8 +39,8 @@ relations:
     subject: [PER]
     object: [ORG]
     symmetric: false
-    positive: ["John worked for Acme between 2015 and 2018.", "She joined IBM as a researcher."]
-    negative: ["John applied to Acme.", "John is a customer of Acme."]
+    positive: ["Annika worked for Acme between 2015 and 2018.", "She joined Siemens as a researcher."]
+    negative: ["Annika applied to Acme.", "Annika is a customer of Acme."]
     confusable_with: [EXECUTIVE_OF, MEMBER_OF, FOUNDER_OF]
     temporal: "v0.1 does not distinguish former from current (D-006)."
     sources: {docred: ["P108"]}
@@ -61,8 +61,8 @@ relations:
     subject: [ORG]
     object: [ORG]
     symmetric: false
-    positive: ["YouTube is a subsidiary of Google.", "Alphabet's subsidiaries include Waymo."]
-    negative: ["Google partnered with YouTube creators (not parent)."]
+    positive: ["Trello is a subsidiary of Atlassian.", "Atlassian's subsidiaries include Loom."]
+    negative: ["Atlassian partnered with Trello developers (not parent)."]
     confusable_with: [OWNS, ACQUIRED, PART_OF]
     temporal: ""
     sources: {docred: ["P749^-1", "P355"]}
@@ -106,8 +106,8 @@ relations:
     subject: [PER, ORG]
     object: [PRODUCT, MISC, WORK]
     symmetric: false
-    positive: ["SpaceX developed Starship.", "The game was developed by Nintendo."]
-    negative: ["The game was published by Sega (publisher, not developer)."]
+    positive: ["Atlassian developed Jira.", "The game was developed by Mojang."]
+    negative: ["The game was published by Devolver Digital (publisher, not developer)."]
     confusable_with: [MANUFACTURER_OF, CREATOR_OF]
     temporal: ""
     sources: {docred: ["P178^-1"]}
@@ -139,8 +139,8 @@ relations:
     subject: [PER, ORG, LOC]
     object: [ORG]
     symmetric: false
-    positive: ["He is a member of the Labour Party.", "She played for Arsenal."]
-    negative: ["He spoke at a Labour Party event."]
+    positive: ["He is a member of the Green Party.", "She played for Ajax."]
+    negative: ["He spoke at a Green Party event."]
     confusable_with: [EMPLOYEE_OF, PART_OF]
     temporal: ""
     sources: {docred: ["P463", "P102", "P54"]}
@@ -150,7 +150,7 @@ relations:
     subject: [ORG, LOC, MISC, PRODUCT, WORK]
     object: [ORG, LOC, MISC, PRODUCT, WORK]
     symmetric: false
-    positive: ["The engine is part of the Falcon 9 system.", "The album is part of a trilogy."]
+    positive: ["The engine is part of the Ariane 6 system.", "The album is part of a trilogy."]
     negative: []
     confusable_with: [PARENT_ORG_OF, MEMBER_OF]
     temporal: ""
@@ -161,8 +161,8 @@ relations:
     subject: [ORG]
     object: [LOC]
     symmetric: false
-    positive: ["Acme, headquartered in Austin, ..."]
-    negative: ["Acme opened a store in Austin."]
+    positive: ["Acme, headquartered in Tampere, ..."]
+    negative: ["Acme opened a store in Tampere."]
     confusable_with: []
     temporal: ""
     sources: {docred: ["P159"]}

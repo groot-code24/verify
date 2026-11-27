@@ -194,7 +194,7 @@ def generate(n_train: int, n_dev: int, seed: int, out_dir: Path) -> dict:
         errs = [e for d in docs for e in validate_doc(d)]
         if errs:
             raise RuntimeError(f"{len(errs)} invalid synthetic docs, e.g. {errs[:3]}")
-        with open(out_dir / f"synthetic_{split}.jsonl", "w", encoding="utf-8") as f:
+        with open(out_dir / f"synthetic_{split}.jsonl", "w", encoding="utf-8", newline="\n") as f:
             for d in docs:
                 f.write(json.dumps(to_unified(d), ensure_ascii=False) + "\n")
         stats[split] = {"docs": n, "relations": sum(len(d["target"]) for d in docs),

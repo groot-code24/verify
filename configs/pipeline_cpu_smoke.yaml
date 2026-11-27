@@ -1,0 +1,20 @@
+# CPU rehearsal of the whole pipeline with a 135M model and toy sizes. Proves wiring, not quality.
+profile: cpu_smoke
+no_think: false
+student_base: HuggingFaceTB/SmolLM2-135M-Instruct
+teacher_base: HuggingFaceTB/SmolLM2-135M-Instruct
+train:
+  student_sft: configs/smoke/train_qwen3_06b_lora.yaml
+  teacher_sft: configs/smoke/train_teacher_qwen3_4b_qlora.yaml
+  distill_seq: configs/smoke/train_student_distill_seq.yaml
+  distill_kd: configs/smoke/train_student_distill_kd.yaml
+eval: {batch: 4, teacher_batch: 4, max_new_tokens: 64}
+dev_sets: {redocred_dev: 3, challenge_dev_v1: 3, synthetic_dev: 3}
+selection_sets: [redocred_dev, challenge_dev_v1]
+gates: {teacher_margin: -1.0, labeler_precision: 0.0, distill_min_gain: -1.0, force_distill: true}   # smoke: force every stage to run
+corpus: {wiki: 6, edgar: 2, max_sents: 6}
+silver: {samples: 2, min_votes: 2, temperature: 0.7, top_p: 0.95, batch_docs: 4, chunk: 4, audit_docs: 4}
+topk: {k: 8, batch: 2, shard: 5}
+export: {enabled: false, quants: [], max_mb: 400, keep_frac: 0.98, eval_sets: {}}
+final: {runtime: hf, sets: {redocred_test: 3, challenge_v1: 3}, threads: 4}
+opus: {effort: high}

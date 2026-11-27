@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "If you use RE-Verify, please cite it as below."
+title: "RE-Verify: evidence-grounded relation extraction on a CPU"
+type: software
+authors:
+  - name: "RE-Verify contributors"
+repository-code: "https://github.com/groot-code24/verify"
+license: Apache-2.0
+version: 1.0.0
+keywords:
+  - relation extraction
+  - information extraction
+  - evidence grounding
+  - small language models
+  - llama.cpp
+  - GGUF

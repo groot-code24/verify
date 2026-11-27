@@ -1,5 +1,5 @@
 ---
-title: RE-Verify
+title: {{MODEL_NAME}}
 emoji: 🔎
 colorFrom: indigo
 colorTo: gray
@@ -14,7 +14,7 @@ models:
   - {{MODEL_REPO}}
 ---
 
-# RE-Verify demo
+# {{MODEL_NAME}} demo
 
 Runs `{{MODEL_REPO}}` (`{{GGUF_FILE}}`) with llama.cpp on the free CPU hardware.
 Code: {{GITHUB_URL}}. Model card, measured results and limitations: https://huggingface.co/{{MODEL_REPO}}

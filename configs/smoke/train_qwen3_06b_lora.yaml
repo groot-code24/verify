@@ -1,0 +1,21 @@
+# EXP-005 student baseline (plain transfer learning). Pipeline stage: student_sft.
+experiment_id: SMOKE-EXP-005-qwen3-06b-lora-r16
+base_model: HuggingFaceTB/SmolLM2-135M-Instruct
+model_params_b: 0.135
+data_version: data-v1.1
+seq_len: 512
+seed: 13
+data:
+  train: {redocred_train_clean: 6, synthetic_train: 6}
+  eval: {redocred_dev: 3, synthetic_dev: 3}
+lora: {r: 16, alpha: 32, dropout: 0.05, target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]}
+lr: 2.0e-4
+max_steps: 3
+warmup_steps: 0
+logging_steps: 1
+eval_steps: 3
+save_steps: 2
+save_total_limit: 3
+output_dir: checkpoints/smoke_qwen3_06b_lora
+sync_dir: null        # set by reverify.pipeline (hub_repo on Colab, local dir in smoke tests)
+overrides: {micro_batch: 1, grad_accum: 2, workers: 0}

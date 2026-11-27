@@ -53,11 +53,11 @@ def main():
                             "finish_reason": "length" if len(new) >= a.max_new_tokens else "stop"}
     raw = ROOT / "results" / "raw_outputs" / f"{a.run_id}.jsonl"
     raw.parent.mkdir(parents=True, exist_ok=True)
-    raw.write_text("\n".join(json.dumps(o, ensure_ascii=False) for o in outputs.values()) + "\n", encoding="utf-8")
+    raw.write_text("\n".join(json.dumps(o, ensure_ascii=False) for o in outputs.values()) + "\n", encoding="utf-8", newline="\n")
     res = evaluate_outputs(docs, outputs)
     res["meta"] = {"run_id": a.run_id, "base": a.base, "adapter": a.adapter, "data": a.data, "n_docs": len(docs),
                    "runtime": "transformers fp32", "date": time.strftime("%Y-%m-%d %H:%M")}
-    (ROOT / "results" / "runs" / f"{a.run_id}.json").write_text(json.dumps(res, indent=2))
+    (ROOT / "results" / "runs" / f"{a.run_id}.json").write_text(json.dumps(res, indent=2), encoding="utf-8", newline="\n")
     for k in ("A_raw", "B_verifier", "B+_verifier_hedge"):
         r = res[k]
         print(f"{k:18s} P={r['precision']:.3f} R={r['recall']:.3f} F1={r['micro_f1']:.3f} CI={r['micro_f1_ci95']} "

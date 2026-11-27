@@ -1,0 +1,37 @@
+# Full project on free Colab T4 (one GPU, ~12 GB RAM, 2 vCPU). Used by notebooks/RE_Verify_Colab.ipynb.
+profile: colab_t4
+gpu_required: true   # GPU stages refuse to start on a CPU runtime; CPU-only stages may run there (F-039)
+no_think: true                       # Qwen3 chat template without a thinking block (matches training)
+student_base: Qwen/Qwen3-0.6B
+teacher_base: Qwen/Qwen3-4B
+train:
+  student_sft: configs/train_qwen3_06b_lora.yaml
+  teacher_sft: configs/train_teacher_qwen3_4b_qlora.yaml
+  distill_seq: configs/train_student_distill_seq.yaml
+  distill_kd: configs/train_student_distill_kd.yaml
+eval: {batch: 16, teacher_batch: 8, max_new_tokens: 384}
+dev_sets: {redocred_dev: 150, challenge_dev_v1: 0, synthetic_dev: 100}   # 0 = all
+selection_sets: [redocred_dev, challenge_dev_v1]                       # model choice = mean B micro F1 here
+gates:
+  teacher_margin: 0.03               # teacher must beat the student baseline by 3 F1 points, else no distillation
+  labeler_precision: 0.80            # silver-labeling precision on gold dev docs (Gate Q)
+  distill_min_gain: 0.01             # a distilled student replaces the baseline only if >= 1 point better
+corpus: {wiki: 6000, edgar: 2000, max_sents: 12}
+silver: {samples: 4, min_votes: 3, temperature: 0.7, top_p: 0.95, batch_docs: 6, chunk: 50, audit_docs: 200}  # chunk: docs saved per upload (F-039)
+topk: {k: 32, batch: 4, shard: 1000}
+export:
+  enabled: true
+  quants: [q4_0, q4_k_m, q5_k_m, q8_0]
+  max_mb: 400
+  keep_frac: 0.98
+  eval_sets: {challenge_dev_v1: 0, synthetic_dev: 100}
+final: {runtime: gguf, sets: {redocred_test: 0, challenge_v1: 0}, threads: 2}
+# Deployed runtime (D-029): "auto" reads long documents in sentence windows. Chosen on dev data only (runtime_rule);
+# both modes are then measured on 349 Re-DocRED dev documents that no decision has ever used.
+runtime:
+  n_ctx: 2048
+  window: 8
+  overlap: 2
+  dev_sets: {redocred_dev: 150, challenge_dev_v1: 0, synthetic_dev: 100}
+  holdout: {redocred_dev_holdout: 0}
+opus: {effort: high}

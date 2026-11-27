@@ -98,7 +98,7 @@ def test_verifier_repairs_out_of_range_evidence():
 
 
 def test_norm():
-    assert norm("The Riverside Gazette") == norm("riverside gazette")
+    assert norm("The Harbor Ledger") == norm("harbor ledger")
     # regression F-002: single-letter names must survive normalization
     assert norm("Company A") != norm("Company B")
     assert norm("A") == "a"

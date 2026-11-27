@@ -1,4 +1,4 @@
-# EXP-005 (planned, GPU): alternative 0.6B candidate.
+# EXP-005 student baseline (plain transfer learning). Pipeline stage: student_sft.
 experiment_id: EXP-005-qwen3-06b-lora-r16
 base_model: Qwen/Qwen3-0.6B
 model_params_b: 0.6
@@ -14,8 +14,8 @@ epochs: 2
 warmup_steps: 30
 logging_steps: 10
 eval_steps: 100
-save_steps: 100
+save_steps: 50
 save_total_limit: 3
 output_dir: checkpoints/qwen3_06b_lora
-sync_dir: null        # set to /content/drive/MyDrive/reverify/qwen25_05b (Colab) or /kaggle/working/sync
+sync_dir: null        # set by reverify.pipeline (hub_repo on Colab, local dir in smoke tests)
 overrides: {}
