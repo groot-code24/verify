@@ -255,3 +255,40 @@ Each entry: problem → options → choice → evidence → status. Newest last.
     2026-11-28 on a 4-bit Qwen3-0.6B: writing 13-19 tok/s vs 18-20 at 2 threads and 11-14 vs 24-33 at 8 threads, its
     greedy output differed from plain decoding, and it needs `logits_all` (about 1.2 GB more RAM at n_ctx 2048).
     Slower, different and heavier: not adopted.
+
+## D-035 BHIMM-4B = Qwen3-4B distilled from a fine-tuned Qwen3-32B; low-RAM preset (2026-11-28, owner approved the plan)
+- **Replaces the BHIMM-4B track of D-034** (releasing the stage-3 Qwen3-4B teacher as-is). It never ran; its module,
+  config and notebook cell are removed. D-034's "not adopted" list stays valid.
+- **Owner choices:** teacher Qwen3-32B (stronger, slower); L4 and A100 available.
+- **Method:** the same 18 stages, profile `configs/pipeline_bhimm4b.yaml` (`profile: bhimm4b`), in its own private
+  state repo (`<HF_USER>/bhimm-4b-state`). Student baseline EXP-B4S (Qwen3-4B LoRA, gold data); teacher EXP-T2 (Qwen3-32B
+  QLoRA, A100 only: `gpu_min_gb`); gate T: teacher >= student + 3 F1 points on dev, otherwise no distillation;
+  silver labels from the 32B teacher (4 samples, >= 3 votes, gate Q precision >= 0.80); EXP-B4D1 (sequence KD) and
+  EXP-B4D2 (top-32 logit KD). The 32B teacher runs in 4-bit NF4 for dev runs, labels and logits (`teacher_quant4`).
+- **Hallucination gate (new, 4B only):** a distilled student is selected only if it is >= 1 F1 point better on dev AND
+  its unsupported rate on Re-DocRED dev is not higher than the baseline student's (`gates.max_unsup_increase: 0.0`).
+- **Comparison, pre-registered now in `configs/baselines_bhimm4b.yaml`, before any of these models ran here:** untuned
+  Qwen3-32B (4-bit NF4, full prompt, 768 tokens; >= 22 GB GPU) and untuned Qwen3-4B; dev, held-out (349 docs) and the
+  frozen test sets (after BHIMM-4B's own final test); same claim rule. Same dev subsets, test sets and scorer as
+  BHIMM-0.6B. The fine-tuned 32B teacher is the ceiling, reported, never claimed as beaten unless the rule says so.
+- **Isolation:** one working folder serves one profile (`check_workdir`, marker `results/.profile`); the 4B top-k
+  shards use their own path. File names published as `BHIMM-4B-*.gguf` (`publish.file_prefix`).
+- **Low-RAM preset** (`re-verify ... --low-ram`, `reverify.engine.LOW_RAM`): n_ctx 1024 (long documents in windows),
+  n_batch 128, q8_0 KV cache. Measured locally on a 4-bit Qwen3-0.6B, 2 threads: peak RAM 1182 -> 756 MB, 64 written
+  tokens 3.7 -> 4.8 s. Opt-in only; measured as its own row in the 4B CPU head-to-head (`low_ram_preset`). The model
+  file is memory-mapped (llama.cpp default); that is already the "direct RAM access" available on a CPU.
+- **Not promised (unchanged from D-034):** beating Qwen3-32B in general reasoning, math or intelligence; a 4B model in
+  400 MB (a 4B GGUF is ~2-2.5 GB); 500 written tokens/s on a CPU; beating every benchmark.
+
+## D-036 Activation sparsity ("only active neurons are read from RAM"): Phase 0 built, later phases gated (2026-11-28)
+- **Owner idea:** read only active neurons from RAM to raise tokens/s. Real research (Deja Vu, PowerInfer, LLM in a
+  flash, CATS, TEAL, ProSparse/TurboSparse). Plan: docs/SPARSITY_PLAN.md.
+- **Ceiling (architecture, `reverify.sparsity.speed_ceiling`):** the vocabulary projection is read in full every token
+  (26% of BHIMM-0.6B's weight reads, 10% of BHIMM-4B's). At 50% skipped: at most 1.59x (0.6B) and 1.82x (4B). BHIMM-4B
+  would need 94.3% of all decoder reads skipped to read as little as BHIMM-0.6B: not claimed, not planned.
+- **Phase 0 (built):** `python -m reverify.pipeline sparsity` / notebook cell 11. TEAL-style magnitude thresholds per
+  decoder linear layer, calibrated on 64 `redocred_train_clean` docs (never dev/test), levels 25/40/50%, evaluated on
+  the dev sets only (run ids `SPARSE<level>_<tag>__<set>`). It simulates accuracy; it makes nothing faster.
+- **Gate (fixed now, before any run):** a level passes if mean selection F1 drops by <= 0.01 and the Re-DocRED dev
+  unsupported rate rises by <= 0.01. Phase 1 (CPU sparse kernel) starts only if a level passes; Phase 2 (runtime) only
+  if the kernel is >= 1.3x per FFN layer; release only as an opt-in file measured on held-out data.

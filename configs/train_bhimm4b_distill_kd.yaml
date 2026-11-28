@@ -1,0 +1,22 @@
+# EXP-B4D2 BHIMM-4B logit-level distillation: EXP-B4D1 data + Qwen3-32B top-32 logits (same tokenizer family).
+experiment_id: EXP-B4D2-qwen3-4b-logitkd-32b
+base_model: Qwen/Qwen3-4B
+model_params_b: 4.0
+data_version: data-v1.1+silver32b
+seq_len: 1024
+seed: 13
+data:
+  train: {redocred_train_clean: all, synthetic_train: all, silver_train: all}
+  eval: {redocred_dev: 150, synthetic_dev: 100}
+lora: {r: 16, alpha: 32, dropout: 0.05, target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]}
+lr: 1.0e-4
+epochs: 2
+warmup_steps: 30
+logging_steps: 10
+eval_steps: 100
+save_steps: 50
+save_total_limit: 3
+output_dir: checkpoints/bhimm4b_distill_kd
+sync_dir: null
+kd: {topk_path: data/extra/topk_32b, alpha: 0.5, temperature: 2.0}
+overrides: {precision: bf16, load_dtype: bf16, quant_4bit: false}

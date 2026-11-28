@@ -28,11 +28,18 @@ MODES = ("plain", "auto")
 KV_CACHES = ("f16", "q8_0")  # q8_0: opt-in low-RAM KV cache (about half its size); changes outputs slightly (D-030)
 
 
-def llama_kwargs(model_path, n_ctx: int, threads: int, kv_cache: str = "f16") -> dict:
-    """Constructor arguments of llama_cpp.Llama, shared by the engine and the evaluation runner."""
+# Opt-in low-RAM preset (D-035), measured 2026-11-28 on a 4-bit Qwen3-0.6B (2 threads): peak RAM 1182 MB at the
+# defaults (n_ctx 4096, n_batch 512, f16 KV) vs 756 MB with this preset; 64 written tokens took 4.8 s vs 3.7 s. A
+# 1024-token context reads longer documents in windows, which changes accuracy: measured separately, never the default.
+LOW_RAM = {"mode": "auto", "n_ctx": 1024, "n_batch": 128, "kv_cache": "q8_0"}
+
+
+def llama_kwargs(model_path, n_ctx: int, threads: int, kv_cache: str = "f16", n_batch: int = 512) -> dict:
+    """Constructor arguments of llama_cpp.Llama, shared by the engine and the evaluation runner. The model file is
+    memory-mapped (llama.cpp's default): its pages are read from disk on demand and shared between processes."""
     if kv_cache not in KV_CACHES:
         raise ValueError(f"kv_cache must be one of {KV_CACHES}")
-    kw = dict(model_path=str(model_path), n_ctx=n_ctx, n_threads=threads, n_batch=512, verbose=False, seed=0)
+    kw = dict(model_path=str(model_path), n_ctx=n_ctx, n_threads=threads, n_batch=n_batch, verbose=False, seed=0)
     if kv_cache == "q8_0":  # a quantized V cache needs flash attention in llama.cpp
         kw.update(flash_attn=True, type_k=8, type_v=8)  # 8 = GGML_TYPE_Q8_0
     return kw
@@ -65,7 +72,8 @@ def peak_rss_mb() -> float | None:
 class Engine:
     def __init__(self, model_path: str | None = None, mode: str = "auto", threads: int | None = None,
                  n_ctx: int | None = None, window: int = 8, overlap: int = 2, max_tokens: int = 512,
-                 no_think: bool = True, hedge_filter: bool = False, kv_cache: str = "f16", llm=None):
+                 no_think: bool = True, hedge_filter: bool = False, kv_cache: str = "f16", llm=None,
+                 n_batch: int = 512):
         if mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}")
         if kv_cache not in KV_CACHES:
@@ -79,7 +87,7 @@ class Engine:
         t0 = time.perf_counter()
         if llm is None:
             from llama_cpp import Llama
-            llm = Llama(**llama_kwargs(model_path, self.n_ctx, threads or default_threads(), kv_cache))
+            llm = Llama(**llama_kwargs(model_path, self.n_ctx, threads or default_threads(), kv_cache, n_batch))
         self.llm = llm
         self.load_s = round(time.perf_counter() - t0, 2)
 

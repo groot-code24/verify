@@ -1,0 +1,21 @@
+# EXP-B4S BHIMM-4B student baseline: Qwen3-4B + LoRA on the gold data (no teacher). Pipeline stage: student_sft.
+experiment_id: EXP-B4S-qwen3-4b-lora-r16
+base_model: Qwen/Qwen3-4B
+model_params_b: 4.0
+data_version: data-v1.1
+seq_len: 1024
+seed: 13
+data:
+  train: {redocred_train_clean: all, synthetic_train: all}
+  eval: {redocred_dev: 150, synthetic_dev: 100}
+lora: {r: 16, alpha: 32, dropout: 0.05, target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]}
+lr: 1.0e-4
+epochs: 2
+warmup_steps: 30
+logging_steps: 10
+eval_steps: 100
+save_steps: 50
+save_total_limit: 3
+output_dir: checkpoints/bhimm4b_sft
+sync_dir: null
+overrides: {precision: bf16, load_dtype: bf16, quant_4bit: false}   # same on L4 and A100: safe resume across GPU types

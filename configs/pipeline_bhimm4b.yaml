@@ -1,0 +1,45 @@
+# BHIMM-4B (DECISIONS.md D-035): the same 18 stages as BHIMM-0.6B with a Qwen3-4B student and a Qwen3-32B teacher.
+# Fixed 2026-11-28, before any stage of this profile ran. Needs Colab L4 (22 GB) or A100 (40/80 GB); the 32B teacher's
+# training needs an A100. State lives in its OWN private repo (e.g. <HF_USER>/bhimm-4b-state): the state file refuses
+# a profile it was not created with, so this run can never overwrite BHIMM-0.6B's results.
+profile: bhimm4b
+gpu_required: true
+no_think: true
+student_base: Qwen/Qwen3-4B
+teacher_base: Qwen/Qwen3-32B
+teacher_quant4: true                 # 32B in fp16 = 64 GB: dev runs, silver labels and top-k use 4-bit NF4 (QLoRA-trained)
+train:
+  student_sft: configs/train_bhimm4b_sft.yaml
+  teacher_sft: configs/train_teacher_qwen3_32b_qlora.yaml
+  distill_seq: configs/train_bhimm4b_distill_seq.yaml
+  distill_kd: configs/train_bhimm4b_distill_kd.yaml
+# Minimum GPU memory per stage (GB). Smaller GPUs stop with a message; nothing is lost.
+gpu_min_gb: {teacher_sft: 38, teacher_dev: 22, silver_label: 22, topk: 22, student_sft: 22, distill_seq: 22,
+             distill_kd: 22}
+eval: {batch: 8, teacher_batch: 4, max_new_tokens: 384}
+dev_sets: {redocred_dev: 150, challenge_dev_v1: 0, synthetic_dev: 100}   # same subsets as BHIMM-0.6B
+selection_sets: [redocred_dev, challenge_dev_v1]
+gates:
+  teacher_margin: 0.03               # the 32B teacher must beat the 4B student baseline by 3 F1 points on dev
+  labeler_precision: 0.80
+  distill_min_gain: 0.01
+  max_unsup_increase: 0.0            # D-035: a distilled 4B is chosen only if it does not hallucinate more on dev
+corpus: {wiki: 6000, edgar: 2000, max_sents: 12}
+silver: {samples: 4, min_votes: 3, temperature: 0.7, top_p: 0.95, batch_docs: 1, chunk: 25, audit_docs: 200}
+topk: {k: 32, batch: 1, shard: 500}
+export:
+  enabled: true
+  quants: [q3_k_m, q4_k_m, q5_k_m, q8_0]
+  max_mb: 2600                       # smallest file that keeps 98% of fp16 dev F1 and is at most 2.6 GB
+  keep_frac: 0.98
+  eval_sets: {challenge_dev_v1: 0, synthetic_dev: 100}
+final: {runtime: gguf, sets: {redocred_test: 0, challenge_v1: 0}, threads: 2}
+runtime:
+  n_ctx: 2048
+  window: 8
+  overlap: 2
+  dev_sets: {redocred_dev: 150, challenge_dev_v1: 0, synthetic_dev: 100}
+  holdout: {redocred_dev_holdout: 0}
+baselines: configs/baselines_bhimm4b.yaml
+publish: {file_prefix: BHIMM-4B}
+opus: {effort: high}

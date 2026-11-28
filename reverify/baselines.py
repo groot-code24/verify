@@ -29,6 +29,12 @@ def load_cfg(path: Path = CFG) -> dict:
     return yaml.safe_load(open(path, encoding="utf-8"))
 
 
+def ctx_cfg(ctx) -> dict:
+    """The comparison of the active profile: configs/baselines_qwen.yaml (BHIMM-0.6B) unless the profile names another
+    (BHIMM-4B: configs/baselines_bhimm4b.yaml, D-035)."""
+    return load_cfg(ROOT / ctx.profile.get("baselines", "configs/baselines_qwen.yaml"))
+
+
 def planned_sets(profile: dict, cfg: dict, final_done: bool) -> list[tuple[str, int]]:
     sets = list(profile["dev_sets"].items()) if cfg["dev"] else []
     if cfg.get("holdout") and profile.get("runtime"):
@@ -40,7 +46,7 @@ def planned_sets(profile: dict, cfg: dict, final_done: bool) -> list[tuple[str, 
 
 def run(ctx) -> dict:
     from reverify import pipeline as P
-    cfg = load_cfg()
+    cfg = ctx_cfg(ctx)
     final_done = ctx.stage_status("final_test") == "done"
     if not final_done:
         print("[baselines] RE-Verify's final test is not done yet: only dev sets now; the test sets follow on a later "
@@ -50,10 +56,15 @@ def run(ctx) -> dict:
         print("[baselines] challenge_v1.jsonl not available: skipped for now (upload it to /content, see the runbook).")
         sets = [(s, l) for s, l in sets if s != "challenge_v1"]
     done = {}
+    vram = P.gpu_mem_gb()
     for m in cfg["models"]:
         todo = [(s, l) for s, l in sets if not (RUNS / f"{P.run_id(m['tag'], s, l)}.json").exists()]
         done[m["tag"]] = len(sets) - len(todo)
         if not todo:
+            continue
+        if vram < m.get("min_vram_gb", 0):
+            print(f"[baselines] {m['base']} needs a GPU with >= {m['min_vram_gb']} GB (this one: {vram:.0f} GB): skipped "
+                  "for now. Run this cell again on an A100 (or L4) runtime.", flush=True)
             continue
         P._prefetch(m["base"])
         live = [ROOT / "results" / sub / f"{P.run_id(m['tag'], s, l)}{ext}" for s, l in todo
@@ -62,7 +73,8 @@ def run(ctx) -> dict:
         try:
             P.sh([P.PY, "-m", "reverify.eval.hf_eval", "--base", m["base"], "--tag", m["tag"],
                   "--sets", *P.sets_arg(dict(todo)), "--batch", m.get("batch", cfg["batch"]), "--max-new-tokens", cfg["max_new_tokens"],
-                  "--prompt", cfg["prompt"], *(["--no-think"] if m["no_think"] else [])])
+                  "--prompt", cfg["prompt"], *(["--no-think"] if m["no_think"] else []),
+                  *(["--quant4"] if m.get("quant4") else [])])
         finally:
             ctx.live_files.difference_update(live)
         for s, l in todo:
@@ -85,10 +97,21 @@ def _cell(ctx, name, lim, ours_rid, base_rid, tag) -> str:
     return f"{f1:.3f} · Δ {c['mean_delta']:+.3f} [{lo:+.2f}, {hi:+.2f}] → {c['verdict']}"
 
 
+def with_challenge_file(ctx, groups: list) -> list:
+    """Comparisons on challenge_v1 need its items on disk. A fresh runtime (e.g. the CPU session that publishes) has
+    not downloaded them yet: fetch them from the PRIVATE state repo, or leave that column out (failed publish,
+    2026-11-27)."""
+    from reverify.pipeline import _challenge_file
+    if not any(s == "challenge_v1" for _, sets, *_ in groups for s, _ in sets) or _challenge_file(ctx):
+        return groups
+    print("[report] challenge_v1.jsonl unavailable: challenge_v1 comparisons left out of this section.", flush=True)
+    return [(g, [(s, l) for s, l in sets if s != "challenge_v1"], *rest) for g, sets, *rest in groups]
+
+
 def report_section(ctx) -> list[str]:
     from reverify.pipeline import run_id
     from reverify.report import _run
-    cfg, sel = load_cfg(), ctx.status.get("selected")
+    cfg, sel = ctx_cfg(ctx), ctx.status.get("selected")
     if not sel:
         return []
     groups = [("dev", list(ctx.profile["dev_sets"].items()), sel["tag"], "transformers fp16 GPU, same as the baselines"),
@@ -98,10 +121,11 @@ def report_section(ctx) -> list[str]:
     if rt and ctx.profile.get("runtime"):
         groups.append(("held-out Re-DocRED dev", list(ctx.profile["runtime"]["holdout"].items()),
                        f"RT_{rt['mode']}_{sel['tag']}", f"RE-Verify as deployed: q4_k_m GGUF, {rt['mode']} runtime, 2-thread CPU"))
+    groups = with_challenge_file(ctx, groups)
     cpu = cpu_section(ctx, cfg, sel)
     if not any(_run(run_id(m["tag"], s, l)) for m in cfg["models"] for _, sets, _, _ in groups for s, l in sets):
         return cpu
-    L = ["", "## Untuned Qwen baselines, 0.6B-4B (pre-registered, D-028; 4B added by D-032)", "",
+    L = ["", f"## {cfg.get('title', 'Untuned Qwen baselines, 0.6B-4B (pre-registered, D-028; 4B added by D-032)')}", "",
          "Micro F1, pipeline B (same verifier for every model). Baselines get the full prompt (definitions + one example) "
          f"and {cfg['max_new_tokens']} new tokens. Each cell: baseline F1 · paired-bootstrap Δ (RE-Verify − baseline) "
          "CI95 → verdict under the fixed claim rule.", ""]
@@ -112,7 +136,7 @@ def report_section(ctx) -> list[str]:
         L.append(f"| RE-Verify `{sel['tag']}` | " + " | ".join(f"{r['B_verifier']['micro_f1']:.3f}" if r else "–" for r in ours) + " |")
         for m in cfg["models"]:
             cells = [_cell(ctx, s, l, run_id(ours_tag, s, l), run_id(m["tag"], s, l), m["tag"]) for s, l in sets]
-            L.append(f"| {m['base']} (untuned) | " + " | ".join(cells) + " |")
+            L.append(f"| {m['base']} (untuned{', 4-bit NF4' if m.get('quant4') else ''}) | " + " | ".join(cells) + " |")
         L.append("")
     return L + cpu
 
@@ -131,7 +155,14 @@ def cpu_systems(sel: dict, cfg: dict, no_think: bool) -> list[dict]:
     if cb.get("low_ram_row"):
         out.append({"tag": f"CPU_RVlowram_{sel['tag']}", "label": "RE-Verify, opt-in low-RAM (q8_0 KV cache)",
                     "gguf": sel["gguf"], "args": ours + ["--kv-cache", "q8_0"], "ours": True})
-    for m in cfg["models"]:
+    if cb.get("low_ram_preset"):  # D-035: the full `--low-ram` preset of reverify.engine.LOW_RAM
+        from reverify.engine import LOW_RAM
+        lr = common + ["--short-prompt", "--mode", LOW_RAM["mode"], "--n-ctx", LOW_RAM["n_ctx"], "--n-batch",
+                       LOW_RAM["n_batch"], "--kv-cache", LOW_RAM["kv_cache"], "--window", rt["window"], "--overlap",
+                       rt["overlap"], *(["--no-think"] if no_think else [])]
+        out.append({"tag": f"CPU_RVlowramP_{sel['tag']}", "label": "RE-Verify, opt-in `--low-ram` preset",
+                    "gguf": sel["gguf"], "args": lr, "ours": True})
+    for m in (m for m in cfg["models"] if m.get("cpu", True)):  # cpu: false = too large for a laptop-class CPU run
         out.append({"tag": f"CPU_{m['tag']}", "label": f"{m['base']} (untuned, full prompt)", "base": m["base"],
                     "gguf": f"exports/baselines/{m['tag']}/{m['tag']}-{cb['quant']}.gguf",
                     "args": common + ["--mode", "plain", "--n-ctx", cb["n_ctx_baselines"],
@@ -163,7 +194,7 @@ def baseline_gguf(ctx, sysd: dict, quant: str) -> Path:
 
 def run_cpu(ctx) -> dict:
     from reverify import pipeline as P
-    cfg, sel = load_cfg(), ctx.status.get("selected") or {}
+    cfg, sel = ctx_cfg(ctx), ctx.status.get("selected") or {}
     if not sel.get("runtime") or not sel.get("gguf"):
         print("[cpu_bench] needs the `runtime` stage (17) to be done first: it fixes the deployed configuration that "
               "is compared. Run the pipeline (cell 6) on a CPU runtime, then this cell.", flush=True)
@@ -188,7 +219,8 @@ def run_cpu(ctx) -> dict:
             a = [str(v) for v in x["args"]]
             P.sh([P.PY, "-m", "reverify.speed", "--model", gguf, "--threads", cfg["cpu_bench"]["threads"],
                   "--n-ctx", a[a.index("--n-ctx") + 1], "--out", sp, *(["--no-think"] if "--no-think" in a else []),
-                  *(["--kv-cache", "q8_0"] if "--kv-cache" in a else [])])
+                  *(["--kv-cache", "q8_0"] if "--kv-cache" in a else []),
+                  *(["--n-batch", a[a.index("--n-batch") + 1]] if "--n-batch" in a else [])])
             ctx.push_ws(sp)
         done[x["tag"]] = True
     return done

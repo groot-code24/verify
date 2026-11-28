@@ -12,7 +12,7 @@ from pathlib import Path
 SETTINGS = Path("/content/re_verify_settings.json")
 WORK = Path("/content/re-verify")
 KEYS = ["HF_USER", "STATE_REPO", "RUN_OPUS", "PUBLISH", "MODEL_REPO", "SPACE_REPO", "GITHUB_URL", "PUBLISH_PRIVATE",
-        "FORCE_UNLOCK", "STOP_AFTER", "RUN_BASELINES", "RUN_CPU_BENCH", "RUN_BHIMM_4B", "MODEL_REPO_4B"]
+        "FORCE_UNLOCK", "STOP_AFTER", "RUN_BASELINES", "RUN_CPU_BENCH", "BHIMM_SIZE", "PROFILE", "RUN_SPARSITY"]
 
 
 def save(g: dict, path: Path = SETTINGS) -> None:

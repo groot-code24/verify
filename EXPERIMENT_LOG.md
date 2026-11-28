@@ -194,7 +194,7 @@ Tokens/s (read / write, fixed synthetic text): RE-Verify 172 / 21.1; q8_0 KV 135
 Qwen3-1.7B 87 / 10.3; Qwen2.5-1.5B 96 / 11.9; Qwen3-4B 35 / 4.6. Writing speed is the same as the untuned 0.6B base
 (same architecture); the reading-speed gap to it is one measurement on a shared Colab CPU, not a verdict.
 
-## EXP-B4 BHIMM-4B vs untuned Qwen3-32B (D-034) — PLANNED 2026-11-28
+## EXP-B4 BHIMM-4B vs untuned Qwen3-32B (D-034) — SUPERSEDED by EXP-B5 (D-035), never run
 Pre-registered in `configs/bhimm4b.yaml` before any run on held-out or test data. Systems: BHIMM-4B
 (`EXP-T1-qwen3-4b-qlora-r16`, fp16, short prompt, 512 tokens); untuned Qwen3-32B (NF4, full prompt, 768 tokens);
 untuned Qwen3-4B (D-032 runs, reused). Sets: 349 held-out Re-DocRED dev docs, Re-DocRED test (500), challenge_v1 (76).
@@ -207,3 +207,24 @@ Local laptop, 4-bit Qwen3-0.6B base GGUF, the `reverify.speed` text, 128 tokens,
 | 2 | 18.4 / 19.9 / 18.0 | 13.4 / 18.9 / 13.7 |
 | 8 | 24.2 / 33.0 / 30.2 | 14.4 / 13.5 / 11.0 |
 Output text differed from plain greedy decoding; needs `logits_all=True` (+~1.2 GB at n_ctx 2048). Not adopted (D-034).
+
+## EXP-B5 BHIMM-4B: Qwen3-4B distilled from Qwen3-32B (D-035) — PLANNED 2026-11-28
+Profile `configs/pipeline_bhimm4b.yaml`, state repo `<HF_USER>/bhimm-4b-state`. Runs: EXP-B4S (4B student baseline),
+EXP-T2 (32B QLoRA teacher, A100), EXP-B4D1 / EXP-B4D2 (distilled 4B). Gates T, Q, distill gain, hallucination
+(unsupported rate not higher than EXP-B4S). Comparison pre-registered in `configs/baselines_bhimm4b.yaml`.
+Expected cost (estimate, not measured): teacher training 4-8 A100 hours; silver labels 15-30; top-k 3-6; students
+3 x 2-4; CPU stages (export, final test, runtime) 10-20 h on a free CPU runtime.
+
+## EXP-S2 Low-RAM settings — 2026-11-28 — local laptop, 4-bit Qwen3-0.6B base GGUF, 2 threads
+| n_ctx | n_batch | KV cache | Peak RAM | 64 tokens |
+|---|---|---|---|---|
+| 4096 | 512 | f16 | 1182 MB | 3.7 s |
+| 2048 | 512 | f16 | 960 MB | 3.7 s |
+| 1024 | 512 | f16 | 845 MB | 3.3 s |
+| 1024 | 128 | f16 | 815 MB | 3.4 s |
+| 1024 | 128 | q8_0 | 756 MB | 4.8 s |
+Adopted as the opt-in `--low-ram` preset (last row); accuracy to be measured on held-out data (D-035).
+
+## EXP-SP0 Activation sparsity, accuracy cost (D-036) — PLANNED 2026-11-28
+Selected model of each profile; levels 25/40/50%; thresholds from 64 redocred_train_clean docs; dev sets only.
+Gate: mean selection F1 drop <= 0.01 and unsupported-rate rise <= 0.01. Ceiling (architecture): 1.59x / 1.82x at 50%.

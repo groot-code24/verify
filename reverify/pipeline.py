@@ -374,7 +374,7 @@ def _train(ctx, key):
     return True, {"experiment": cfg["experiment_id"], "adapter": str(ad.relative_to(ROOT).as_posix())}
 
 
-def _dev_eval(ctx, key, base, batch_key="batch"):
+def _dev_eval(ctx, key, base, batch_key="batch", quant4=False):
     _prefetch(base)
     cfg = ctx.train_cfg(key)
     ad = ctx.adapter(cfg)
@@ -388,13 +388,25 @@ def _dev_eval(ctx, key, base, batch_key="batch"):
             for sub, ext in (("runs", ".json"), ("raw_outputs", ".jsonl"), ("raw_outputs", ".partial.jsonl"))]
     ctx.live_files.update(live)
     try:
-        sh(cmd + (["--no-think"] if ctx.profile["no_think"] else []))
+        sh(cmd + (["--no-think"] if ctx.profile["no_think"] else []) + (["--quant4"] if quant4 else []))
     finally:
         ctx.live_files.difference_update(live)
     for s, lim in ctx.profile["dev_sets"].items():
         ctx.push_ws(ROOT / "results" / "runs" / f"{run_id(tag, s, lim)}.json")
         ctx.push_ws(ROOT / "results" / "raw_outputs" / f"{run_id(tag, s, lim)}.jsonl")
     return True, {"tag": tag, "selection_B_f1": selection_score(ctx, tag), "selection_B+_f1": selection_score(ctx, tag, "B+_verifier_hedge")}
+
+
+def teacher_quant4(profile: dict) -> bool:
+    """A teacher too large for 16-bit inference (BHIMM-4B profile: Qwen3-32B = 64 GB in fp16) is loaded in 4-bit NF4
+    for its dev runs, silver labels and top-k logits, as it was trained (QLoRA). Default off: the 0.6B run unchanged."""
+    return bool(profile.get("teacher_quant4", False))
+
+
+def gpu_too_small(profile: dict, stage: str, vram_gb: float) -> float | None:
+    """Minimum GPU memory (GB) of a stage from the profile's `gpu_min_gb`, if this GPU is smaller; else None."""
+    need = (profile.get("gpu_min_gb") or {}).get(stage)
+    return need if need and vram_gb < need else None
 
 
 def st_student_sft(ctx):
@@ -410,7 +422,7 @@ def st_teacher_sft(ctx):
 
 
 def st_teacher_dev(ctx):
-    return _dev_eval(ctx, "teacher_sft", ctx.profile["teacher_base"], "teacher_batch")
+    return _dev_eval(ctx, "teacher_sft", ctx.profile["teacher_base"], "teacher_batch", teacher_quant4(ctx.profile))
 
 
 def st_gate_teacher(ctx):
@@ -543,17 +555,36 @@ def st_select(ctx):
     if ctx.status["flags"].get("distill"):
         for key in ("distill_seq", "distill_kd"):
             cands[key] = selection_score(ctx, ctx.train_cfg(key)["experiment_id"])
-    choice = "student_sft"
-    for key, v in cands.items():
-        if key != "student_sft" and v is not None and v >= cands["student_sft"] + gain and v > cands[choice]:
-            choice = key
+    unsup = {k: unsup_rate(ctx.train_cfg(k)["experiment_id"]) for k in cands}
+    choice = select_choice(cands, unsup, gain, ctx.profile["gates"].get("max_unsup_increase"))
     cfg = ctx.train_cfg(choice)
     tag = cfg["experiment_id"]
     pipe = "B+" if (selection_score(ctx, tag, "B+_verifier_hedge") or 0) > (selection_score(ctx, tag) or 0) else "B"
     ctx.status["selected"] = {"key": choice, "tag": tag, "base": cfg["base_model"], "pipeline": pipe,
                               "adapter": str(ctx.adapter(cfg).relative_to(ROOT).as_posix())}
     print(f"[select] candidates={cands} -> {choice} ({tag}), pipeline {pipe}")
-    return True, {"candidates": cands, "choice": choice, "pipeline": pipe}
+    return True, {"candidates": cands, "unsupported_redocred_dev": unsup, "choice": choice, "pipeline": pipe}
+
+
+def unsup_rate(tag: str, key: str = "B_verifier") -> float | None:
+    """Unsupported rate (predictions without support in the gold annotation) on the Re-DocRED dev subset."""
+    runs = sorted((ROOT / "results" / "runs").glob(f"{tag}__redocred_dev_*.json"))
+    return json.loads(runs[0].read_text())[key]["unsupported_rate"] if runs else None
+
+
+def select_choice(cands: dict, unsup: dict, gain: float, max_unsup_increase: float | None = None) -> str:
+    """The baseline student unless a distilled one is >= `gain` better on dev F1 and, when the profile sets
+    `max_unsup_increase` (BHIMM-4B, D-035), does not hallucinate more: its unsupported rate on Re-DocRED dev may exceed
+    the baseline's by at most that much."""
+    choice = "student_sft"
+    for key, v in cands.items():
+        if key == "student_sft" or v is None or v < cands["student_sft"] + gain or v <= cands[choice]:
+            continue
+        if max_unsup_increase is not None and (unsup.get(key) is None or unsup.get("student_sft") is None or
+                                               unsup[key] > unsup["student_sft"] + max_unsup_increase):
+            continue
+        choice = key
+    return choice
 
 
 def sel_adapter(ctx) -> str:
@@ -747,7 +778,7 @@ def _release_notes(ctx, sel) -> tuple[Path, Path]:
     held = (rt.get("holdout") or {}).get((sel.get("runtime") or {}).get("mode", "plain"), {})
     info = {"quants": ctx.status["stages"].get("export", {}).get("info", {}).get("quants", []),
             "peak_rss_mb": max([v.get("peak_rss_mb") or 0 for v in held.values()] or [0]) or None,
-            "distilled": sel["key"].startswith("distill"),
+            "distilled": sel["key"].startswith("distill"), "teacher": ctx.profile["teacher_base"],
             "silver": ctx.status["stages"].get("silver_gate", {}).get("info", {})}
     js = d / "release_info.json"
     js.write_text(json.dumps(info, indent=1), encoding="utf-8", newline="\n")
@@ -774,6 +805,7 @@ def st_publish(ctx):
            "--merged-dir", extras["merged"], "--extra-md", qwen_md, "--release-info", info_js,
            "--attach-runs", *sorted(set(attach) - set(runs)), "--adapter", sel_adapter(ctx),
            "--attach-files", *sorted((ROOT / "results" / "speed").glob("SPEED_*.json")),  # tokens/s (D-032)
+           "--file-prefix", (ctx.profile.get("publish") or {}).get("file_prefix", "BHIMM-0.6B"),
            "--base-model", sel["base"], "--runs", *runs, "--github-url", a.github_url or "https://github.com/",
            "--hardware", "Colab CPU (2 threads) for llama.cpp runs; GPU for the transformers dev runs",
            "--mode", rt["mode"], "--n-ctx", rt["n_ctx"], "--window", rt["window"], "--overlap", rt["overlap"],
@@ -816,7 +848,7 @@ def worker(name, ctx):
     tcfg = ctx.train_cfg("teacher_sft")
     scale = gen_scale(gpu_mem_gb())
     print(f"[worker] {name}: {hw_line()}; generation batch x{scale}", flush=True)
-    model, tok = load_model(ctx.profile["teacher_base"], str(ctx.adapter(tcfg)))
+    model, tok = load_model(ctx.profile["teacher_base"], str(ctx.adapter(tcfg)), quant4=teacher_quant4(ctx.profile))
     print(f"[worker] teacher loaded; {mem_info()}", flush=True)
     no_think = ctx.profile["no_think"]
     if name == "silver_label":
@@ -873,6 +905,13 @@ GPU_STAGES = {"student_sft", "student_dev", "teacher_sft", "teacher_dev", "silve
 TEACHER_STAGES = ("teacher_dev", "silver_label", "topk")  # load the 4B teacher in 16-bit (CPU-RAM peak, F-040)
 
 
+def retry_optional(stage: str, args) -> bool:
+    """A failed optional stage is retried with --retry-failed, and `publish` whenever PUBLISH is on: it only uploads,
+    resumes, and costs nothing (a failed publish was otherwise never retried, 2026-11-27). Opus is never retried
+    implicitly: it spends API credits."""
+    return bool(getattr(args, "retry_failed", False) or (stage == "publish" and getattr(args, "publish", False)))
+
+
 def _cuda() -> bool:
     try:
         import torch
@@ -903,7 +942,7 @@ def run(ctx, only=None, stop_after=None):
             if only and stage not in only:
                 continue
             st = ctx.stage_status(stage)
-            if st in ("done", "skipped") or (st == "failed" and stage in OPTIONAL and not ctx.args.retry_failed):
+            if st in ("done", "skipped") or (st == "failed" and stage in OPTIONAL and not retry_optional(stage, ctx.args)):
                 continue
             if stage in DISTILL_STAGES and ctx.status["flags"].get("distill") is False:
                 ctx.mark(stage, "skipped", {"reason": "a distillation gate failed"})
@@ -911,6 +950,11 @@ def run(ctx, only=None, stop_after=None):
             if ctx.profile.get("gpu_required") and stage in GPU_STAGES and not _cuda():
                 print(f"[stage] {stage} needs a GPU: Runtime -> Change runtime type -> T4 GPU (or L4/A100 with Colab "
                       "Pro), then Run all. "
+                      "(Nothing was lost; it starts here next time.)", flush=True)
+                break
+            if _cuda() and (need := gpu_too_small(ctx.profile, stage, gpu_mem_gb())):
+                print(f"[stage] {stage} needs a GPU with at least {need} GB (this one: {gpu_mem_gb():.0f} GB). Runtime -> "
+                      "Change runtime type -> A100 GPU (or L4 where the profile allows it), then Run all. "
                       "(Nothing was lost; it starts here next time.)", flush=True)
                 break
             if ctx.profile.get("gpu_required") and _cuda() and stage not in GPU_STAGES and not _gpu_work_left(ctx, stage):
@@ -960,11 +1004,11 @@ def run(ctx, only=None, stop_after=None):
 
 def run_baselines(ctx, a, name="baselines"):
     """Optional work after the 18 stages: `baselines` (GPU accuracy, D-028), `cpu_bench` (CPU speed/RAM, D-030) or
-    `bhimm4b` (the 4B release, D-034)."""
-    from reverify import baselines, bhimm4b
+    `sparsity` (activation-sparsity accuracy cost on dev, GPU, D-036)."""
+    from reverify import baselines, sparsity
     from reverify.report import write_report
-    if name == "baselines" and not _cuda():
-        raise SystemExit("[baselines] needs a GPU: Runtime -> Change runtime type -> T4/L4/A100 GPU, then run the cell again.")
+    if name in ("baselines", "sparsity") and not _cuda():
+        raise SystemExit(f"[{name}] needs a GPU: Runtime -> Change runtime type -> T4/L4/A100 GPU, then run the cell again.")
     if name == "cpu_bench" and _cuda():
         print("[cpu_bench] tip: this comparison uses only the CPU. Every system runs in this same session, so it is "
               "fair on any runtime, but a CPU runtime saves your GPU compute units.", flush=True)
@@ -978,7 +1022,7 @@ def run_baselines(ctx, a, name="baselines"):
         CURRENT["stage"] = name
         ctx.live_files.add(stage_log())
         res = (baselines.run(ctx) if name == "baselines" else baselines.run_cpu(ctx) if name == "cpu_bench"
-               else bhimm4b.run(ctx, a))
+               else sparsity.run(ctx))
         print(f"[{name}] finished: {res}", flush=True)
     finally:
         CURRENT["stage"] = None
@@ -1004,6 +1048,18 @@ def check_environment():
                          f"(F-034). This project does not use torchao: run  pip uninstall -y torchao  and start again.")
 
 
+def check_workdir(profile_name: str, root: Path = ROOT) -> None:
+    """One working folder serves one profile (D-035): BHIMM-0.6B and BHIMM-4B use the same file names for silver labels,
+    top-k shards and runs, so files left by one must never be picked up by the other."""
+    marker = root / "results" / ".profile"
+    if marker.exists() and marker.read_text().strip() != profile_name:
+        raise SystemExit(f"this folder already holds the {marker.read_text().strip()!r} run; {profile_name!r} needs a fresh "
+                         "one. In Colab: Runtime -> Disconnect and delete runtime, then Run all (your state repo keeps "
+                         "every result).")
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(profile_name, encoding="utf-8")
+
+
 def make_backend(a):
     if bool(a.state_repo) == bool(a.state_dir):
         raise SystemExit("give exactly one of --state-repo or --state-dir")
@@ -1012,7 +1068,7 @@ def make_backend(a):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["run", "status", "worker", "baselines", "cpu_bench", "bhimm4b"])
+    ap.add_argument("cmd", choices=["run", "status", "worker", "baselines", "cpu_bench", "sparsity"])
     ap.add_argument("worker_name", nargs="?")
     ap.add_argument("--profile", default="configs/pipeline_colab_t4.yaml")
     ap.add_argument("--state-repo")
@@ -1030,9 +1086,11 @@ def main():
     a = ap.parse_args()
     if a.publish and not a.model_repo:
         raise SystemExit("--publish needs --model-repo")
-    if a.cmd in ("run", "baselines", "cpu_bench", "bhimm4b"):
+    if a.cmd in ("run", "baselines", "cpu_bench", "sparsity"):
         check_environment()
     ctx = Ctx(a.profile, make_backend(a), a)
+    if a.cmd != "status":
+        check_workdir(ctx.profile["profile"])
     if a.cmd == "status":
         for s in STAGES:
             e = ctx.status["stages"].get(s, {})
@@ -1040,7 +1098,7 @@ def main():
         print("selected:", ctx.status.get("selected"))
     elif a.cmd == "worker":
         worker(a.worker_name, ctx)
-    elif a.cmd in ("baselines", "cpu_bench", "bhimm4b"):  # optional, after the 18 stages
+    elif a.cmd in ("baselines", "cpu_bench", "sparsity"):  # optional, after the 18 stages
         run_baselines(ctx, a, a.cmd)
     else:
         ctx.acquire(a.force_unlock)

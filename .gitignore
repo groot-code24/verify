@@ -30,3 +30,4 @@ results/logs/
 # Anything measured on the PRIVATE test set stays out of git until the owner publishes the frozen comparison (D-014).
 results/**/*__challenge_v1_*
 
+results/.profile

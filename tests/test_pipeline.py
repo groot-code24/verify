@@ -464,18 +464,144 @@ def test_bhimm4b_card_uses_its_own_file_names_and_no_distillation_claim(tmp_path
     assert "smallest" not in low and "fastest" not in low and "{{" not in card
 
 
-def test_bhimm4b_is_preregistered_tags_tests_final_and_picks_the_smallest_good_file():
-    from reverify import bhimm4b
-    cfg = bhimm4b.load_cfg()
-    assert cfg["test"] and cfg["holdout"] and cfg["ours"]["prompt"] == "short"
-    assert [m["base"] for m in cfg["competitors"]] == ["Qwen/Qwen3-32B"] and cfg["competitor_prompt"] == "full"
-    assert cfg["export"]["quants"][0] == "q4_k_m" and "challenge_v1" not in cfg["export"]["check_sets"]
-    prof = {"runtime": {"holdout": {"redocred_dev_holdout": 0}}, "final": {"sets": {"redocred_test": 0, "challenge_v1": 0}}}
-    gs = bhimm4b.groups(prof, cfg, "T")
-    assert [(g[2], [s for s, _ in g[1]]) for g in gs] == [
-        ("BHIMM4B_T", ["redocred_dev_holdout"]), ("FINAL_BHIMM4B_T", ["redocred_test", "challenge_v1"])]
-    assert bhimm4b.primary_quant([{"quant": "q4_k_m", "keeps": True}]) == "q4_k_m"
-    assert bhimm4b.primary_quant([{"quant": "q4_k_m", "keeps": False}, {"quant": "q8_0", "keeps": False}]) == "q8_0"
+def test_bhimm4b_profile_is_a_separate_run_with_a_32b_teacher_in_4bit():
+    """D-035: Qwen3-4B student, Qwen3-32B teacher (QLoRA-trained, 4-bit inference), own experiment ids and files."""
+    import yaml
+    from pathlib import Path
+
+    from reverify.pipeline import teacher_quant4
+    root = Path(__file__).resolve().parents[1]
+    load = lambda f: yaml.safe_load(open(root / f, encoding="utf-8"))
+    p4, p06 = load("configs/pipeline_bhimm4b.yaml"), load("configs/pipeline_colab_t4.yaml")
+    assert p4["profile"] != p06["profile"] and teacher_quant4(p4) and not teacher_quant4(p06)
+    assert p4["student_base"] == "Qwen/Qwen3-4B" and p4["teacher_base"] == "Qwen/Qwen3-32B"
+    t = {k: load(v) for k, v in p4["train"].items()}
+    assert t["teacher_sft"]["base_model"] == p4["teacher_base"] and t["teacher_sft"]["overrides"]["quant_4bit"]
+    assert all(t[k]["base_model"] == p4["student_base"] for k in ("student_sft", "distill_seq", "distill_kd"))
+    ids06 = {load(v)["experiment_id"] for v in p06["train"].values()}
+    assert not ids06 & {c["experiment_id"] for c in t.values()}                      # never the 0.6B runs
+    assert t["distill_kd"]["kd"]["topk_path"] != load(p06["train"]["distill_kd"])["kd"]["topk_path"]
+    assert p4["gpu_min_gb"]["teacher_sft"] >= 38 and p4["gates"]["max_unsup_increase"] == 0.0
+    assert p4["dev_sets"] == p06["dev_sets"] and p4["final"]["sets"] == p06["final"]["sets"]  # same yardstick
+    assert p4["publish"]["file_prefix"] == "BHIMM-4B" and p4["export"]["max_mb"] >= 2500
+    b = load(p4["baselines"])
+    q32 = next(m for m in b["models"] if m["base"] == "Qwen/Qwen3-32B")
+    assert q32["quant4"] and q32["min_vram_gb"] >= 22 and q32["cpu"] is False and b["prompt"] == "full"
+
+
+def test_gpu_minimum_per_stage_and_one_profile_per_folder(tmp_path):
+    import pytest
+
+    from reverify.pipeline import check_workdir, gpu_too_small
+    prof = {"gpu_min_gb": {"teacher_sft": 38}}
+    assert gpu_too_small(prof, "teacher_sft", 22.5) == 38 and gpu_too_small(prof, "teacher_sft", 39.6) is None
+    assert gpu_too_small(prof, "student_sft", 15) is None and gpu_too_small({}, "teacher_sft", 15) is None
+    check_workdir("bhimm4b", tmp_path)
+    check_workdir("bhimm4b", tmp_path)                       # same profile: fine
+    with pytest.raises(SystemExit):
+        check_workdir("colab_t4", tmp_path)                  # the other model's files are in this folder
+
+
+def test_selection_never_picks_a_model_that_hallucinates_more():
+    from reverify.pipeline import select_choice
+    cands = {"student_sft": 0.60, "distill_seq": 0.65, "distill_kd": 0.66}
+    assert select_choice(cands, {}, 0.01) == "distill_kd"                                   # 0.6B rule unchanged
+    unsup = {"student_sft": 0.20, "distill_seq": 0.19, "distill_kd": 0.25}
+    assert select_choice(cands, unsup, 0.01, 0.0) == "distill_seq"                          # kd hallucinates more
+    assert select_choice(cands, {"student_sft": 0.1, "distill_seq": 0.3, "distill_kd": 0.3}, 0.01, 0.0) == "student_sft"
+    assert select_choice({"student_sft": 0.6, "distill_seq": 0.605}, {}, 0.01) == "student_sft"  # below min gain
+
+
+def test_low_ram_preset_is_opt_in_and_measured_as_its_own_row():
+    from reverify import cli
+    from reverify.baselines import cpu_systems, load_cfg
+    from reverify.engine import LOW_RAM, llama_kwargs
+    assert llama_kwargs("m.gguf", 4096, 2)["n_batch"] == 512                              # defaults unchanged
+    kw = llama_kwargs("m.gguf", LOW_RAM["n_ctx"], 2, LOW_RAM["kv_cache"], LOW_RAM["n_batch"])
+    assert kw["n_ctx"] == 1024 and kw["n_batch"] == 128 and kw["type_k"] == 8 and LOW_RAM["mode"] == "auto"
+    seen = {}
+
+    class FakeEngine:
+        def __init__(self, path, **k):
+            seen.update(k)
+    import argparse
+    a = argparse.Namespace(mode="auto", threads=2, n_ctx=None, window=8, overlap=2, think=False, hedge=False,
+                           kv_cache="f16", low_ram=True, model="m.gguf", repo=None)
+    orig = cli.Engine
+    cli.Engine = FakeEngine
+    try:
+        cli.build_engine(a)
+    finally:
+        cli.Engine = orig
+    assert seen["n_ctx"] == 1024 and seen["n_batch"] == 128 and seen["kv_cache"] == "q8_0"
+    from pathlib import Path
+    cfg = load_cfg(Path(__file__).resolve().parents[1] / "configs" / "baselines_bhimm4b.yaml")
+    sel = {"tag": "EXP-B4", "gguf": "exports/EXP-B4/reverify-q4_k_m.gguf",
+           "runtime": {"mode": "auto", "n_ctx": 2048, "window": 8, "overlap": 2}}
+    systems = cpu_systems(sel, cfg, no_think=True)
+    assert not any("32B" in x["label"] for x in systems)                                   # cpu: false
+    lr = next(x for x in systems if "low-ram" in x["label"])
+    a = [str(v) for v in lr["args"]]
+    assert a[a.index("--n-ctx") + 1] == "1024" and a[a.index("--n-batch") + 1] == "128" and systems[0]["ours"]
+    assert "--n-batch" not in [str(v) for v in systems[0]["args"]]                          # deployed row unchanged
+
+
+def test_sparsity_ceiling_from_the_architecture():
+    """D-036: skipping inactive neurons cannot give BHIMM-4B the speed of BHIMM-0.6B (the vocabulary projection is
+    always read; matching needs ~94% of every decoder weight skipped)."""
+    from reverify.sparsity import gate, speed_ceiling, sparsity_to_match, weight_reads
+    c06 = dict(hidden_size=1024, intermediate_size=3072, num_hidden_layers=28, num_attention_heads=16,
+               num_key_value_heads=8, head_dim=128, vocab_size=151936)          # Qwen3-0.6B
+    c4 = dict(hidden_size=2560, intermediate_size=9728, num_hidden_layers=36, num_attention_heads=32,
+              num_key_value_heads=8, head_dim=128, vocab_size=151936)          # Qwen3-4B
+    assert round(speed_ceiling(c06, 0.5), 2) == 1.59 and round(speed_ceiling(c4, 0.5), 2) == 1.82
+    w = weight_reads(c06)
+    assert 0.94 < sparsity_to_match(c4, w["decoder"] + w["lm_head"]) < 0.95
+    assert speed_ceiling(c4, 0.0) == 1.0
+    assert gate({"score": 0.60, "unsup": 0.20}, {"score": 0.595, "unsup": 0.205})
+    assert not gate({"score": 0.60, "unsup": 0.20}, {"score": 0.585, "unsup": 0.20})      # > 1 F1 point lost
+    assert not gate({"score": 0.60, "unsup": 0.20}, {"score": 0.60, "unsup": 0.22})       # hallucinates more
+
+
+def test_sparsifier_zeroes_the_target_fraction_on_a_tiny_model():
+    import pytest
+    torch = pytest.importorskip("torch")
+    transformers = pytest.importorskip("transformers")
+    from reverify import sparsity
+    cfg = transformers.Qwen3Config(hidden_size=32, intermediate_size=64, num_hidden_layers=2, num_attention_heads=4,
+                                   num_key_value_heads=2, head_dim=8, vocab_size=100)
+    torch.manual_seed(0)
+    model = transformers.Qwen3ForCausalLM(cfg).eval()
+
+    class Tok:
+        def __call__(self, text, **k):
+            return transformers.BatchEncoding({"input_ids": torch.randint(0, 100, (1, 40))})
+    docs = [{"sents": ["A founded B."]}] * 4
+    thr = sparsity.calibrate(model, Tok(), docs, (0.5,), no_think=True)
+    assert len(thr) == 2 * 7 and all("0.5" in v for v in thr.values())   # q,k,v,o,gate,up,down per layer
+    sp = sparsity.Sparsifier(model, thr, 0.5)
+    with torch.no_grad():
+        model(input_ids=torch.randint(0, 100, (1, 40)))
+    achieved = sp.remove()
+    assert 0.3 < achieved < 0.7
+    assert not any(m._forward_pre_hooks for _, m in sparsity.decoder_linears(model))    # hooks removed
+
+
+def test_failed_publish_is_retried_and_report_survives_a_missing_challenge_file(monkeypatch):
+    """2026-11-27: publish failed on a fresh CPU runtime (challenge_v1.jsonl not downloaded) and was never retried."""
+    import argparse
+
+    from reverify import baselines, pipeline
+    from reverify.pipeline import retry_optional
+    assert retry_optional("publish", argparse.Namespace(publish=True, retry_failed=False))
+    assert not retry_optional("publish", argparse.Namespace(publish=False, retry_failed=False))
+    assert not retry_optional("opus_dev", argparse.Namespace(publish=True, retry_failed=False))   # costs credits
+    assert retry_optional("opus_dev", argparse.Namespace(publish=False, retry_failed=True))
+    monkeypatch.setattr(pipeline, "_challenge_file", lambda ctx: False)
+    groups = [("final test", [("redocred_test", 0), ("challenge_v1", 0)], "FINAL_X", "note")]
+    assert baselines.with_challenge_file(None, groups) == [("final test", [("redocred_test", 0)], "FINAL_X", "note")]
+    monkeypatch.setattr(pipeline, "_challenge_file", lambda ctx: True)
+    assert baselines.with_challenge_file(None, groups) == groups
 
 
 def test_pipeline_module_is_shared_when_run_as_main():

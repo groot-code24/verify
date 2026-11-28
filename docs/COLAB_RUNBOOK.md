@@ -120,6 +120,23 @@ Order: finish stages 16–17 on a CPU runtime, then cell 10 in the same CPU sess
 Each verdict follows the fixed claim rule; "not demonstrated" or "Qwen better" is reported as is.
 
 ---
+## 4b. BHIMM-4B (Qwen3-4B student, Qwen3-32B teacher; D-035)
+1. Cell 1: `BHIMM_SIZE = "4B"`. Progress goes to its own private repo `<HF_USER>/bhimm-4b-state`; BHIMM-0.6B's
+   results are never touched. When switching sizes in one session: Runtime -> Disconnect and delete runtime first
+   (the pipeline refuses a folder that holds the other model's run).
+2. **GPU per stage** (the pipeline stops with a message if the GPU is too small; nothing is lost):
+   | Stages | GPU |
+   |---|---|
+   | 1-2 4B student baseline, 13-15 distilled students | L4 or A100 |
+   | 3 teacher training (Qwen3-32B QLoRA) | **A100** (>= 38 GB) |
+   | 4 teacher dev, 8 silver labels, 10 top-k logits | L4 or A100 (A100 about twice as fast) |
+   | 16-18 export, final test, runtime, publish | CPU runtime (High-RAM recommended for the 8 GB merge) |
+3. Runtime -> Change runtime type -> A100 GPU + High-RAM, then Run all. Repeat in new sessions until stage 18; every
+   stage resumes. Rough total (estimate): 30-60 GPU hours plus 10-20 CPU hours.
+4. Optional after stage 17: `RUN_BASELINES = True` (cell 9, L4/A100) for untuned Qwen3-32B and Qwen3-4B;
+   `RUN_CPU_BENCH = True` (cell 10, CPU) for speed, RAM and the `--low-ram` row.
+5. Publish as in section 6 with `BHIMM_SIZE = "4B"`: files `BHIMM-4B-Q4_K_M.gguf` etc. in `<HF_USER>/BHIMM-4B`.
+
 ## 5. Optional: Claude Opus 5.5 comparison (off for now)
 - Not part of the current phase: keep `RUN_OPUS = False`.
 - Later: set `RUN_OPUS = True` and add the `ANTHROPIC_API_KEY` secret.

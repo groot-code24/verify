@@ -56,13 +56,14 @@ def main(argv=None):
     ap.add_argument("--repeats", type=int, default=3)
     ap.add_argument("--no-think", action="store_true")
     ap.add_argument("--kv-cache", choices=("f16", "q8_0"), default="f16")
+    ap.add_argument("--n-batch", type=int, default=512)
     ap.add_argument("--out", default=None, help="write the result as JSON here")
     a = ap.parse_args(argv)
     from llama_cpp import Llama
 
     from reverify.engine import llama_kwargs
-    llm = Llama(**llama_kwargs(a.model, a.n_ctx, a.threads, a.kv_cache))
-    res = {"model": Path(a.model).name, "threads": a.threads, "n_ctx": a.n_ctx, "kv_cache": a.kv_cache,
+    llm = Llama(**llama_kwargs(a.model, a.n_ctx, a.threads, a.kv_cache, a.n_batch))
+    res = {"model": Path(a.model).name, "threads": a.threads, "n_ctx": a.n_ctx, "kv_cache": a.kv_cache, "n_batch": a.n_batch,
            **measure(llm, speed_prompt(a.no_think), a.max_tokens, a.repeats)}
     print(json.dumps(res, indent=2))
     if a.out:

@@ -16,7 +16,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from reverify.engine import DEFAULT_GGUF, KV_CACHES, MODES, Engine, peak_rss_mb
+from reverify.engine import DEFAULT_GGUF, KV_CACHES, LOW_RAM, MODES, Engine, peak_rss_mb
 
 MAX_BODY = 1_000_000  # bytes; longer texts should be split by the caller
 
@@ -28,6 +28,8 @@ BENCH_TEXT = ("Daniel Ek and Martin Lorentzon founded Spotify in 2006. Melanie P
 def build_engine(a) -> Engine:
     kw = dict(mode=a.mode, threads=a.threads, n_ctx=a.n_ctx, window=a.window, overlap=a.overlap,
               no_think=not a.think, hedge_filter=a.hedge, kv_cache=a.kv_cache)
+    if getattr(a, "low_ram", False):
+        kw.update(LOW_RAM)
     if a.model:
         return Engine(a.model, **kw)
     if a.repo:
@@ -129,6 +131,9 @@ def main(argv=None):
                        help="q8_0 = quantized KV cache: about 0.13 GB less RAM but measured lower accuracy and "
                             "slower (D-030); not recommended")
         p.add_argument("--think", action="store_true", help="for non-Qwen3 bases only (default: Qwen3 no-think format)")
+        p.add_argument("--low-ram", action="store_true",
+                       help="opt-in preset: 1024-token context read in windows, smaller batch, q8_0 KV cache (about a "
+                            "third less RAM measured on a 0.6B model; slower; accuracy measured separately)")
         if name == "extract":
             p.add_argument("--text")
             p.add_argument("--file")

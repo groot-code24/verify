@@ -108,7 +108,8 @@ def model_card(a, gguf_sizes):
     info = json.loads(Path(a.release_info).read_text()) if a.release_info else {}
     files = files_table(gguf_sizes, info, a.primary_gguf, bool(a.merged_dir), a.file_prefix, dir_mb(a.merged_dir),
                         dir_mb(a.adapter))
-    teacher_note = ", distilled from a fine-tuned Qwen3-4B teacher" if info.get("distilled") else ""
+    teacher = info.get("teacher", "Qwen/Qwen3-4B").split("/")[-1]
+    teacher_note = f", distilled from a fine-tuned {teacher} teacher" if info.get("distilled") else ""
     ram = f"about {info['peak_rss_mb'] / 1024:.1f} GB peak RAM, measured" if info.get("peak_rss_mb") else "about 1 GB of RAM"
     qwen = Path(a.extra_md).read_text(encoding="utf-8") if a.extra_md and Path(a.extra_md).exists() else ""
     mi = model_index(a.model_repo.split("/")[-1], a.runs)
@@ -116,7 +117,7 @@ def model_card(a, gguf_sizes):
     distill_note = ""
     if info.get("distilled"):
         tried = (silver.get("tried") or [{}])[-1]
-        distill_note = (f"- **Distillation:** a fine-tuned Qwen3-4B teacher labeled {silver.get('silver', {}).get('docs', 'about 5,000')} "
+        distill_note = (f"- **Distillation:** a fine-tuned {teacher} teacher labeled {silver.get('silver', {}).get('docs', 'about 5,000')} "
                         "unlabeled Wikipedia (CC BY-SA 4.0) and SEC EDGAR documents with self-consistency voting "
                         f"(precision {tried.get('precision', '–')} on gold dev data at the chosen vote threshold); the "
                         "student was trained on these silver labels plus the data below. The corpus is not redistributed.\n")

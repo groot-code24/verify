@@ -132,6 +132,7 @@ def main():
                     help="auto = the deployed runtime (reverify.engine): sentence windows when a document does not fit "
                          "or its answer is cut off (D-029). plain = the frozen final-test configuration.")
     ap.add_argument("--n-ctx", type=int, default=None, help="default 4096 (plain) / 2048 (auto)")
+    ap.add_argument("--n-batch", type=int, default=512, help="llama.cpp batch (128 in the low-RAM preset)")
     ap.add_argument("--window", type=int, default=8)
     ap.add_argument("--overlap", type=int, default=2)
     ap.add_argument("--kv-cache", choices=["f16", "q8_0"], default="f16",
@@ -152,7 +153,7 @@ def main():
     if a.mode == "auto":
         from reverify.engine import Engine
         ex = Engine(a.model, mode="auto", threads=a.threads, n_ctx=a.n_ctx, window=a.window, overlap=a.overlap,
-                    max_tokens=a.max_tokens, no_think=a.no_think, kv_cache=a.kv_cache)
+                    max_tokens=a.max_tokens, no_think=a.no_think, kv_cache=a.kv_cache, n_batch=a.n_batch)
     else:
         ex = LlamaExtractor(a.model, a.threads, n_ctx=a.n_ctx or 4096, short_prompt=a.short_prompt, no_think=a.no_think,
                             grammar=not a.no_grammar, one_shot=a.one_shot, kv_cache=a.kv_cache)

@@ -1,12 +1,18 @@
 # Changelog
 
-## Unreleased — BHIMM-4B release track (D-034)
-- New: `python -m reverify.pipeline bhimm4b` and notebook cell 11 evaluate, export and publish BHIMM-4B (the fine-tuned
-  Qwen3-4B) under `configs/bhimm4b.yaml`, pre-registered before any held-out or test run; competitor untuned
-  Qwen3-32B (4-bit, needs an L4/A100). Results: not yet measured.
-- Model cards: "an open-source model family built in India"; `--file-prefix` for per-size file names; the CLI example
-  names its GGUF file; merged and adapter sizes are measured instead of fixed.
+## Unreleased — BHIMM-4B (D-035)
+- New profile `configs/pipeline_bhimm4b.yaml`: BHIMM-4B = Qwen3-4B distilled from a fine-tuned Qwen3-32B teacher,
+  the same 18 stages in a separate private state repo. Notebook: `BHIMM_SIZE = "4B"` in cell 1.
+- Teacher in 4-bit for inference (`teacher_quant4`), minimum GPU memory per stage (`gpu_min_gb`), a hallucination gate
+  at model selection (`gates.max_unsup_increase`), one profile per working folder, per-model file names.
+- Pre-registered comparison with untuned Qwen3-32B (4-bit) and Qwen3-4B: `configs/baselines_bhimm4b.yaml`.
+- `--low-ram` preset (CLI, engine, evaluation runner, speed probe, CPU head-to-head row): 756 MB vs 1182 MB peak RAM
+  measured locally on a 0.6B model; opt-in, accuracy measured separately.
+- Model cards: "an open-source model family built in India"; the CLI example names its GGUF file; sizes measured.
 - Measured and rejected: prompt-lookup speculative decoding (slower on CPU, changed outputs, more RAM).
+- Activation sparsity, Phase 0 (D-036): `python -m reverify.pipeline sparsity` / notebook cell 11 measures the dev
+  accuracy cost of skipping 25/40/50% of neuron inputs; `python -m reverify.sparsity bound` gives the speed ceiling.
+- Results: none yet.
 
 ## v1.0.0 — BHIMM-0.6B, first public release (unreleased)
 
