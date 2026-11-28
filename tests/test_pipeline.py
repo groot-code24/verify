@@ -425,7 +425,8 @@ def test_model_card_has_valid_model_index_files_and_qwen_section(tmp_path, monke
     a = argparse.Namespace(model_repo="u/BHIMM-0.6B", base_model="Qwen/Qwen3-0.6B", github_url="https://github.com/u/r",
                            runs=["FINAL_X__redocred_test_all", "X__redocred_dev_150"], competitor_runs=[],
                            primary_gguf="BHIMM-0.6B-Q4_K_M.gguf", mode="auto", n_ctx=2048, window=8, overlap=2, hedge="0",
-                           hardware="cpu", merged_dir="m", extra_md=str(qwen), release_info=str(info))
+                           hardware="cpu", merged_dir="m", extra_md=str(qwen), release_info=str(info),
+                           file_prefix="BHIMM-0.6B", adapter=None)
     assert mod.published_name("exports/E/reverify-q4_k_m.gguf") == "BHIMM-0.6B-Q4_K_M.gguf"   # D-033: renamed only
     from reverify.engine import DEFAULT_GGUF
     assert DEFAULT_GGUF == mod.published_name("reverify-q4_k_m.gguf")  # Engine.from_hub finds the tested file
@@ -434,10 +435,47 @@ def test_model_card_has_valid_model_index_files_and_qwen_section(tmp_path, monke
     res = meta["model-index"][0]["results"]
     assert len(res) == 1 and res[0]["metrics"][0]["value"] == 0.334        # only the frozen test, as measured
     assert res[0]["dataset"]["type"] == "tonytan48/Re-DocRED" and meta["library_name"] == "transformers"
-    assert "**recommended**" in card and "0.886" in card and "model.safetensors" in card
+    assert "**recommended**" in card and "0.886" in card and "*.safetensors" in card
     assert "about 1.2 GB peak RAM, measured" in card and "RE-Verify BETTER" in card and "5078" in card
     assert "@software{reverify_2026" in card and "{{" not in card
     assert "# BHIMM" + chr(10) in card and "BHIMM: evidence-grounded" in card and "RE-Verify pipeline" in card
+
+
+def test_bhimm4b_card_uses_its_own_file_names_and_no_distillation_claim(tmp_path, monkeypatch):
+    """D-034: the 4B release is renamed only, the CLI example names its file, and no superlative is claimed."""
+    import argparse
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("publish_hf", Path(__file__).resolve().parents[1] / "scripts" / "publish_hf.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    monkeypatch.setattr(mod, "ROOT", tmp_path)
+    info = tmp_path / "info.json"
+    info.write_text(json.dumps({"quants": [{"quant": "q4_k_m", "f1": 0.81}], "peak_rss_mb": 3100.0, "distilled": False}))
+    a = argparse.Namespace(model_repo="u/BHIMM-4B", base_model="Qwen/Qwen3-4B", github_url="https://github.com/u/r",
+                           runs=[], competitor_runs=[], primary_gguf="BHIMM-4B-Q4_K_M.gguf", mode="plain", n_ctx=4096,
+                           window=8, overlap=2, hedge="0", hardware="gpu", merged_dir=None, extra_md=None,
+                           release_info=str(info), file_prefix="BHIMM-4B", adapter=None)
+    assert mod.published_name("exports/E/reverify-q4_k_m.gguf", "BHIMM-4B") == "BHIMM-4B-Q4_K_M.gguf"
+    card = mod.model_card(a, {"BHIMM-4B-Q4_K_M.gguf": 2497.0})
+    assert "--file-name BHIMM-4B-Q4_K_M.gguf" in card and "0.810" in card and "**recommended**" in card
+    assert "teacher" not in card.split("## Uses")[0] and "built in India" in card
+    low = card.lower()
+    assert "smallest" not in low and "fastest" not in low and "{{" not in card
+
+
+def test_bhimm4b_is_preregistered_tags_tests_final_and_picks_the_smallest_good_file():
+    from reverify import bhimm4b
+    cfg = bhimm4b.load_cfg()
+    assert cfg["test"] and cfg["holdout"] and cfg["ours"]["prompt"] == "short"
+    assert [m["base"] for m in cfg["competitors"]] == ["Qwen/Qwen3-32B"] and cfg["competitor_prompt"] == "full"
+    assert cfg["export"]["quants"][0] == "q4_k_m" and "challenge_v1" not in cfg["export"]["check_sets"]
+    prof = {"runtime": {"holdout": {"redocred_dev_holdout": 0}}, "final": {"sets": {"redocred_test": 0, "challenge_v1": 0}}}
+    gs = bhimm4b.groups(prof, cfg, "T")
+    assert [(g[2], [s for s, _ in g[1]]) for g in gs] == [
+        ("BHIMM4B_T", ["redocred_dev_holdout"]), ("FINAL_BHIMM4B_T", ["redocred_test", "challenge_v1"])]
+    assert bhimm4b.primary_quant([{"quant": "q4_k_m", "keeps": True}]) == "q4_k_m"
+    assert bhimm4b.primary_quant([{"quant": "q4_k_m", "keeps": False}, {"quant": "q8_0", "keeps": False}]) == "q8_0"
 
 
 def test_pipeline_module_is_shared_when_run_as_main():

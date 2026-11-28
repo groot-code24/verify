@@ -94,6 +94,8 @@ PUBLISH_PRIVATE = True   # publish privately first; make public on huggingface.c
 
 RUN_BASELINES = False  # True = cell 9 compares RE-Verify with UNTUNED Qwen3-0.6B / 1.7B / Qwen2.5-1.5B / Qwen3-4B (GPU; finished runs are skipped, Qwen3-4B alone ~2-3 h on an L4, ~4-5 h on a T4; estimate)
 RUN_CPU_BENCH = False  # True = cell 10: the same models head-to-head on the CPU (speed, tokens/s, RAM, F1; finished runs are skipped, Qwen3-4B alone ~2 h; estimate)
+RUN_BHIMM_4B = False  # True = cell 11: evaluate, export and (with PUBLISH) release BHIMM-4B (D-034). Qwen3-32B competitor needs an L4/A100 GPU
+MODEL_REPO_4B = ""   # "" = <HF_USER>/BHIMM-4B
 
 FORCE_UNLOCK = False # only if the previous session died less than 8 min ago and you are sure it is not running
 STOP_AFTER   = ""    # optional: a stage name to stop after (e.g. "student_dev"); "" = run everything"""),
@@ -115,6 +117,7 @@ if not HF_USER:
 STATE_REPO = STATE_REPO or f"{HF_USER}/re-verify-state"
 MODEL_REPO = MODEL_REPO or f"{HF_USER}/BHIMM-0.6B"
 SPACE_REPO = "" if SPACE_REPO == "none" else (SPACE_REPO or f"{HF_USER}/BHIMM-demo")
+MODEL_REPO_4B = MODEL_REPO_4B or f"{HF_USER}/BHIMM-4B"
 print("Hugging Face user:", HF_USER, "| progress repo:", STATE_REPO)
 if RUN_OPUS:
     key = secret("ANTHROPIC_API_KEY", False)
@@ -244,6 +247,26 @@ if globals().get("RUN_CPU_BENCH"):
     display(Markdown(open("results/FINAL_REPORT.md").read()))
 else:
     print("RUN_CPU_BENCH is False: skipped.")"""),
+("code", """# 11. (optional) BHIMM-4B: the fine-tuned Qwen3-4B from stage 3, released as its own model (D-034).
+# Pre-registered in configs/bhimm4b.yaml. On a GPU: accuracy runs (BHIMM-4B; untuned Qwen3-32B needs an L4/A100, it is
+# skipped on a T4). On any runtime: GGUF export (needs ~9 GB CPU RAM), CPU check, tokens/s; with PUBLISH: the upload.
+import sys
+sys.path.insert(0, "/content/re-verify")
+from reverify.colab import restore
+restore(globals())  # restores settings/secrets if the Python session was restarted (F-035)
+if globals().get("RUN_BHIMM_4B"):
+    args = ["--profile", "configs/pipeline_colab_t4.yaml", "--state-repo", STATE_REPO]
+    if PUBLISH:
+        args += ["--publish", "--model-repo", MODEL_REPO_4B] + (["--github-url", GITHUB_URL] if GITHUB_URL else [])
+        args += ["--private"] if PUBLISH_PRIVATE else []
+    if FORCE_UNLOCK: args.append("--force-unlock")
+    cmd = " ".join(["python", "-u", "-m", "reverify.pipeline", "bhimm4b"] + [f'"{a}"' for a in args])
+    print(cmd)
+    !{cmd}
+    from IPython.display import Markdown, display
+    display(Markdown(open("results/FINAL_REPORT.md").read()))
+else:
+    print("RUN_BHIMM_4B is False: skipped.")"""),
     ]
 
 

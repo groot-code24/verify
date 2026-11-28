@@ -193,3 +193,17 @@ average, 56% parseable).
 Tokens/s (read / write, fixed synthetic text): RE-Verify 172 / 21.1; q8_0 KV 135 / 16.1; Qwen3-0.6B 245 / 21.2;
 Qwen3-1.7B 87 / 10.3; Qwen2.5-1.5B 96 / 11.9; Qwen3-4B 35 / 4.6. Writing speed is the same as the untuned 0.6B base
 (same architecture); the reading-speed gap to it is one measurement on a shared Colab CPU, not a verdict.
+
+## EXP-B4 BHIMM-4B vs untuned Qwen3-32B (D-034) — PLANNED 2026-11-28
+Pre-registered in `configs/bhimm4b.yaml` before any run on held-out or test data. Systems: BHIMM-4B
+(`EXP-T1-qwen3-4b-qlora-r16`, fp16, short prompt, 512 tokens); untuned Qwen3-32B (NF4, full prompt, 768 tokens);
+untuned Qwen3-4B (D-032 runs, reused). Sets: 349 held-out Re-DocRED dev docs, Re-DocRED test (500), challenge_v1 (76).
+Claim rule unchanged. GGUF check: q4_k_m vs fp16 on challenge_dev_v1 (keep 98%). Tokens/s on 2 CPU threads.
+
+## EXP-S1 Prompt-lookup speculative decoding — 2026-11-28 — REJECTED
+Local laptop, 4-bit Qwen3-0.6B base GGUF, the `reverify.speed` text, 128 tokens, 3 runs each (tok/s written):
+| Threads | Plain | Lookup (10) |
+|---|---|---|
+| 2 | 18.4 / 19.9 / 18.0 | 13.4 / 18.9 / 13.7 |
+| 8 | 24.2 / 33.0 / 30.2 | 14.4 / 13.5 / 11.0 |
+Output text differed from plain greedy decoding; needs `logits_all=True` (+~1.2 GB at n_ctx 2048). Not adopted (D-034).

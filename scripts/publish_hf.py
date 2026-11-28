@@ -70,6 +70,11 @@ def model_index(name: str, run_ids: list[str]) -> str:
 
 MODEL_NAME = "BHIMM"            # public model name (D-033); the code package and CLI stay `reverify` / `re-verify`
 FILE_PREFIX = "BHIMM-0.6B"      # published GGUF names: BHIMM-0.6B-Q4_K_M.gguf (same bytes as the tested file)
+TAGLINE = "an open-source model family built in India"  # D-034: no "smallest"/"fastest" superlatives (not measured)
+
+
+def dir_mb(d) -> float:
+    return sum(f.stat().st_size for f in Path(d).rglob("*") if f.is_file()) / 1e6 if d and Path(d).exists() else 0.0
 
 
 def published_name(local: str, prefix: str = FILE_PREFIX) -> str:
@@ -78,8 +83,9 @@ def published_name(local: str, prefix: str = FILE_PREFIX) -> str:
     return f"{prefix}-{quant.upper()}.gguf"
 
 
-def files_table(gguf_sizes: dict, info: dict, primary: str, merged: bool) -> str:
-    dev = {published_name(f"reverify-{q['quant']}.gguf"): q for q in info.get("quants", [])}
+def files_table(gguf_sizes: dict, info: dict, primary: str, merged: bool, prefix: str = FILE_PREFIX,
+                merged_mb: float = 0.0, adapter_mb: float = 0.0) -> str:
+    dev = {published_name(f"reverify-{q['quant']}.gguf", prefix): q for q in info.get("quants", [])}
     rows = []
     for n, mb in gguf_sizes.items():
         q = dev.get(n)
@@ -88,9 +94,10 @@ def files_table(gguf_sizes: dict, info: dict, primary: str, merged: bool) -> str
             "same model, other size (rebuilt by the same export procedure; dev F1 measured at export)"
         rows.append(f"| `{n}` | {mb:.1f} MB | {f1} | {note} |")
     if merged:
-        rows.append("| `model.safetensors` + `config.json` + tokenizer | ~1.2 GB | – | merged fp16 weights for "
+        size = f"{merged_mb / 1000:.1f} GB" if merged_mb else "–"
+        rows.append(f"| `*.safetensors` + `config.json` + tokenizer | {size} | – | merged fp16 weights for "
                     "`transformers` (GPU or CPU) |")
-    rows.append("| `adapter/` | ~40 MB | – | the LoRA adapter (PEFT) on the base model |")
+    rows.append(f"| `adapter/` | {f'{adapter_mb:.0f} MB' if adapter_mb else '–'} | – | the LoRA adapter (PEFT) on the base model |")
     return ("| File | Size | Dev F1 at export* | Use |\n|---|---|---|---|\n" + "\n".join(rows) +
             "\n\n*Mean micro F1 (pipeline B) on the export check sets (challenge_dev_v1, synthetic_dev:100); used only to "
             "choose the quantization, not a benchmark.")
@@ -99,7 +106,9 @@ def files_table(gguf_sizes: dict, info: dict, primary: str, merged: bool) -> str
 def model_card(a, gguf_sizes):
     onto = load_ontology()
     info = json.loads(Path(a.release_info).read_text()) if a.release_info else {}
-    files = files_table(gguf_sizes, info, a.primary_gguf, bool(a.merged_dir))
+    files = files_table(gguf_sizes, info, a.primary_gguf, bool(a.merged_dir), a.file_prefix, dir_mb(a.merged_dir),
+                        dir_mb(a.adapter))
+    teacher_note = ", distilled from a fine-tuned Qwen3-4B teacher" if info.get("distilled") else ""
     ram = f"about {info['peak_rss_mb'] / 1024:.1f} GB peak RAM, measured" if info.get("peak_rss_mb") else "about 1 GB of RAM"
     qwen = Path(a.extra_md).read_text(encoding="utf-8") if a.extra_md and Path(a.extra_md).exists() else ""
     mi = model_index(a.model_repo.split("/")[-1], a.runs)
@@ -130,8 +139,8 @@ tags: [relation-extraction, information-extraction, evidence, gguf, llama-cpp, l
 
 # {MODEL_NAME}
 
-**{MODEL_NAME}** (`{a.model_repo.split('/')[-1]}`) is a compact model for **evidence-grounded relation extraction**,
-built with the open-source RE-Verify pipeline ([code]({a.github_url})). It is fine-tuned (LoRA) from
+**{MODEL_NAME}** (`{a.model_repo.split('/')[-1]}`), {TAGLINE}, is a compact model for **evidence-grounded relation
+extraction**, built with the open-source RE-Verify pipeline ([code]({a.github_url})). It is fine-tuned (LoRA) from
 [`{a.base_model}`](https://huggingface.co/{a.base_model}) and quantized to GGUF for offline CPU inference with llama.cpp.
 
 Given text, it returns only the relations that the text **explicitly** states, from a fixed ontology of
@@ -145,7 +154,7 @@ planned, negated and merely implied relations, and to return an empty list when 
 - **Model type:** decoder-only language model with a LoRA fine-tune, distributed as GGUF (llama.cpp) and merged safetensors
 - **Language:** English
 - **License:** Apache-2.0
-- **Fine-tuned from:** [`{a.base_model}`](https://huggingface.co/{a.base_model}), distilled from a fine-tuned Qwen3-4B teacher where the training record says so
+- **Fine-tuned from:** [`{a.base_model}`](https://huggingface.co/{a.base_model}){teacher_note}
 - **Repository:** {a.github_url}
 
 ## Uses
@@ -160,8 +169,8 @@ planned, negated and merely implied relations, and to return an empty list when 
 ```bash
 pip install "re-verify[infer] @ git+{a.github_url}" \\
     --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
-re-verify extract --repo {a.model_repo} --text "Ingvar Kamprad founded IKEA in 1943. Atlassian developed Jira."
-re-verify serve --repo {a.model_repo} --port 8080      # POST {{"text": "..."}} to http://127.0.0.1:8080/extract
+re-verify extract --repo {a.model_repo} --file-name {a.primary_gguf} --text "Ingvar Kamprad founded IKEA in 1943. Atlassian developed Jira."
+re-verify serve --repo {a.model_repo} --file-name {a.primary_gguf} --port 8080      # POST {{"text": "..."}} to http://127.0.0.1:8080/extract
 ```
 ```python
 from reverify.engine import Engine
@@ -274,9 +283,10 @@ def main():
     ap.add_argument("--release-info", default=None, help="JSON with export quant rows, measured peak RAM, data notes")
     ap.add_argument("--attach-runs", nargs="*", default=[], help="more run JSONs uploaded to eval/ (not rendered)")
     ap.add_argument("--attach-files", nargs="*", default=[], help="other result files uploaded to eval/ (e.g. tokens/s)")
+    ap.add_argument("--file-prefix", default=FILE_PREFIX, help="published file names, e.g. BHIMM-4B (D-034)")
     a = ap.parse_args()
     ggufs = [Path(g) for g in a.gguf]
-    names = {g: published_name(g.name) for g in ggufs}
+    names = {g: published_name(g.name, a.file_prefix) for g in ggufs}
     a.primary_gguf = names[ggufs[0]]
     sizes = {names[g]: g.stat().st_size / 1e6 for g in ggufs}
 

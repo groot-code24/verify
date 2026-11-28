@@ -959,8 +959,9 @@ def run(ctx, only=None, stop_after=None):
 
 
 def run_baselines(ctx, a, name="baselines"):
-    """Optional comparisons after the 18 stages: `baselines` (GPU accuracy, D-028) or `cpu_bench` (CPU speed/RAM, D-030)."""
-    from reverify import baselines
+    """Optional work after the 18 stages: `baselines` (GPU accuracy, D-028), `cpu_bench` (CPU speed/RAM, D-030) or
+    `bhimm4b` (the 4B release, D-034)."""
+    from reverify import baselines, bhimm4b
     from reverify.report import write_report
     if name == "baselines" and not _cuda():
         raise SystemExit("[baselines] needs a GPU: Runtime -> Change runtime type -> T4/L4/A100 GPU, then run the cell again.")
@@ -976,7 +977,8 @@ def run_baselines(ctx, a, name="baselines"):
         print(f"[hw] {hw_line()}", flush=True)
         CURRENT["stage"] = name
         ctx.live_files.add(stage_log())
-        res = baselines.run(ctx) if name == "baselines" else baselines.run_cpu(ctx)
+        res = (baselines.run(ctx) if name == "baselines" else baselines.run_cpu(ctx) if name == "cpu_bench"
+               else bhimm4b.run(ctx, a))
         print(f"[{name}] finished: {res}", flush=True)
     finally:
         CURRENT["stage"] = None
@@ -1010,7 +1012,7 @@ def make_backend(a):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["run", "status", "worker", "baselines", "cpu_bench"])
+    ap.add_argument("cmd", choices=["run", "status", "worker", "baselines", "cpu_bench", "bhimm4b"])
     ap.add_argument("worker_name", nargs="?")
     ap.add_argument("--profile", default="configs/pipeline_colab_t4.yaml")
     ap.add_argument("--state-repo")
@@ -1028,7 +1030,7 @@ def main():
     a = ap.parse_args()
     if a.publish and not a.model_repo:
         raise SystemExit("--publish needs --model-repo")
-    if a.cmd in ("run", "baselines", "cpu_bench"):
+    if a.cmd in ("run", "baselines", "cpu_bench", "bhimm4b"):
         check_environment()
     ctx = Ctx(a.profile, make_backend(a), a)
     if a.cmd == "status":
@@ -1038,7 +1040,7 @@ def main():
         print("selected:", ctx.status.get("selected"))
     elif a.cmd == "worker":
         worker(a.worker_name, ctx)
-    elif a.cmd in ("baselines", "cpu_bench"):  # optional, after the 18 stages: untuned Qwen 0.6B-4B vs RE-Verify
+    elif a.cmd in ("baselines", "cpu_bench", "bhimm4b"):  # optional, after the 18 stages
         run_baselines(ctx, a, a.cmd)
     else:
         ctx.acquire(a.force_unlock)

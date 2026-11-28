@@ -229,3 +229,29 @@ Each entry: problem → options → choice → evidence → status. Newest last.
   The card says "built with the RE-Verify pipeline", like a model named differently from its training code.
 - Hub search on 2026-11-27: no model named BHIMM. Note: "BHIM" is an existing Indian payments brand (NPCI); the
   owner should check the name for trademark conflicts before a public launch.
+
+## D-034 BHIMM family: BHIMM-4B release track; owner targets that are not adopted (2026-11-28, owner + analysis)
+- **Owner request:** "BHIMM, India's smallest open-source LLM"; BHIMM-0.6B to beat Qwen 4B and BHIMM-4B to beat
+  "Qwen 40B" in intelligence and reasoning; both at 500+ tokens/s on any CPU.
+- **Adopted - BHIMM-4B:** the stage-3 teacher (`EXP-T1-qwen3-4b-qlora-r16`: Qwen3-4B + LoRA, our data) becomes its
+  own release, `<HF_USER>/BHIMM-4B` (files `BHIMM-4B-Q4_K_M.gguf`, `-Q8_0`). Pre-registered today in
+  `configs/bhimm4b.yaml`, before it or any competitor ran on held-out or test data: held-out (349 docs) and frozen test
+  sets, transformers fp16, its training prompt; competitor **untuned Qwen3-32B** (the largest dense Qwen3; there is
+  no Qwen 40B), 4-bit NF4 on one >=22 GB GPU, full prompt, 768 tokens; the D-032 untuned Qwen3-4B runs are reused.
+  Same claim rule. GGUF: q4_k_m is primary only if its CPU F1 on challenge_dev_v1 keeps 98% of fp16, else q8_0.
+  Command `python -m reverify.pipeline bhimm4b`, notebook cell 11.
+- **Wording adopted:** "BHIMM, an open-source model family built in India". Every comparison is stated as
+  task-specific (evidence-grounded relation extraction).
+- **Not adopted, and why:**
+  - "India's smallest LLM": not true and not checkable (many smaller open models exist, e.g. 135M-parameter ones), and
+    BHIMM is a task model, not a general LLM. No superlative goes into a card (a test checks for it).
+  - "beats Qwen 4B / 32B in intelligence and reasoning": general intelligence and reasoning are different tasks with
+    different benchmarks and training data. Only the task comparison is measured; the 0.6B result against untuned
+    Qwen3-4B is already known (Re-DocRED test better, challenge_v1 not demonstrated, D-032).
+  - "500 tokens/s on any CPU": writing speed is bound by memory bandwidth. Measured at 2 threads: 0.6B q4_k_m
+    writes 21.1 tok/s, 4B 4.6 tok/s; on an 8-thread laptop the 0.6B writes about 33 tok/s. Reading (prefill) is
+    already 172 tok/s at 2 threads and scales with cores. The number is reported as measured; no target is promised.
+  - Prompt-lookup speculative decoding (llama-cpp-python `LlamaPromptLookupDecoding`, 10 tokens), measured locally
+    2026-11-28 on a 4-bit Qwen3-0.6B: writing 13-19 tok/s vs 18-20 at 2 threads and 11-14 vs 24-33 at 8 threads, its
+    greedy output differed from plain decoding, and it needs `logits_all` (about 1.2 GB more RAM at n_ctx 2048).
+    Slower, different and heavier: not adopted.

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — BHIMM-4B release track (D-034)
+- New: `python -m reverify.pipeline bhimm4b` and notebook cell 11 evaluate, export and publish BHIMM-4B (the fine-tuned
+  Qwen3-4B) under `configs/bhimm4b.yaml`, pre-registered before any held-out or test run; competitor untuned
+  Qwen3-32B (4-bit, needs an L4/A100). Results: not yet measured.
+- Model cards: "an open-source model family built in India"; `--file-prefix` for per-size file names; the CLI example
+  names its GGUF file; merged and adapter sizes are measured instead of fixed.
+- Measured and rejected: prompt-lookup speculative decoding (slower on CPU, changed outputs, more RAM).
+
 ## v1.0.0 — BHIMM-0.6B, first public release (unreleased)
 
 **Model:** `EXP-D1-qwen3-06b-seqkd`: Qwen3-0.6B + LoRA, distilled from a fine-tuned Qwen3-4B teacher; GGUF q4_k_m

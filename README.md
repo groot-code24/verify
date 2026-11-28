@@ -1,6 +1,8 @@
 # RE-Verify
 
 Evidence-grounded relation extraction with a compact model that runs offline on a CPU.
+This repository trains and evaluates **BHIMM**, an open-source model family built in India: **BHIMM-0.6B** (released
+first) and **BHIMM-4B** (evaluation pre-registered, D-034; results pending).
 **Model:** BHIMM-0.6B, _release pending_ · **Demo:** _release pending_ · **Status: v1.0 trained and tested; launch in preparation** ([docs/LAUNCH_PLAN.md](docs/LAUNCH_PLAN.md)). No comparison with Claude Opus 5.5 has been run.
 
 | Measured (protocol v1.1, pipeline B, 2 CPU threads, q4_k_m 397 MB) | Result |

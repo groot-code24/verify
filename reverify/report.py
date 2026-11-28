@@ -138,6 +138,11 @@ def write_report(ctx) -> Path:
         L += report_section(ctx)
     except Exception as e:  # noqa: BLE001 - the report must never fail because of an optional section
         L += ["", f"_Baselines section unavailable: {type(e).__name__}: {e}_"]
+    try:  # optional: BHIMM-4B vs larger untuned Qwen models (reverify.bhimm4b, D-034)
+        from reverify.bhimm4b import comparison_lines
+        L += comparison_lines(ctx)
+    except Exception as e:  # noqa: BLE001
+        L += ["", f"_BHIMM-4B section unavailable: {type(e).__name__}: {e}_"]
     out = ROOT / "results" / "FINAL_REPORT.md"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(L) + "\n", encoding="utf-8", newline="\n")
