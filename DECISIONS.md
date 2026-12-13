@@ -292,3 +292,32 @@ Each entry: problem → options → choice → evidence → status. Newest last.
 - **Gate (fixed now, before any run):** a level passes if mean selection F1 drops by <= 0.01 and the Re-DocRED dev
   unsupported rate rises by <= 0.01. Phase 1 (CPU sparse kernel) starts only if a level passes; Phase 2 (runtime) only
   if the kernel is >= 1.3x per FFN layer; release only as an opt-in file measured on held-out data.
+
+## D-037 BHIMM-0.6B v1.1: keep Qwen3-0.6B's reasoning with self-distilled general data (2026-12-13, owner approved the plan)
+- **Why (step 1, `scripts/general_eval.py`, Q4_K_M GGUF on CPU, public test items):** BHIMM-0.6B (EXP-D1) vs
+  Qwen3-0.6B: GSM8K 0.38 vs 0.68 on 50 items (15 solved only by Qwen, 0 only by BHIMM); ARC-Challenge 0.40 vs 0.43 on
+  150 (within noise); same speed; one looping Hindi answer. The RE-only adapter lost multi-step reasoning.
+- **Owner goal:** BHIMM-0.6B should match Qwen3-0.6B's speed, reasoning and general ability while keeping relation
+  extraction. Pretraining from scratch is not planned (no compute for a model that would beat Qwen3-0.6B).
+- **Recipe (v1.1, `EXP-V11-qwen3-06b-mix`):** the EXP-D1 recipe plus general data written by Qwen3-0.6B itself
+  (`reverify.distill.selfgen`): 1,600 GSM8K *train* problems in thinking mode, kept only if the boxed answer is right;
+  1,600 Alpaca-cleaned prompts (its responses are not used), 25% thinking on. Unfinished, badly formatted and looping
+  answers are dropped. seq_len 2048 for the thinking answers. No other model's outputs (D-020 unchanged).
+- **Acceptance check (fixed now, before any v1.1 result; `scripts/v11_check.py`, transformers on GPU):**
+  GSM8K (200 test items) and ARC-Challenge (200 test items), both disjoint from the step-1 items, base vs v1.1:
+  v1.1 >= base - 0.05 on each. RE: selection score (mean B micro F1, redocred_dev:150 + challenge_dev_v1:all) of
+  v1.1 >= EXP-D1 - 0.01 on the same run. All three pass -> v1.1 replaces EXP-D1 as BHIMM-0.6B (export, then publish).
+  Otherwise EXP-D1 stays and any change to the mix is chosen on dev data only. challenge_v1 is not used.
+- **Release (added 2026-12-14, before any v1.1 result):** on PASS, `notebooks/BHIMM_v1_1_Colab.ipynb` exports GGUF
+  Q4_K_M + Q8_0 (`scripts/release_v11.py`), measures both with llama.cpp on the CPU (challenge_dev_v1 + synthetic_dev:100,
+  deployed `auto` runtime; Q4_K_M is recommended only if it keeps >= 98% of the transformers dev score, else Q8_0),
+  and publishes merged fp16 weights, both GGUFs, the adapter, `eval/` and a model card to `<user>/BHIMM-0.6B` in one
+  commit. The card reports only these dev/check numbers; it makes no frozen-test claim. Publishing is refused into a
+  repo that holds progress files (ws/, state/, private/, challenge_v1).
+- **Model name vs progress repo (added 2026-12-14, owner: "Model Name should Be BHIMM-0.6B"):** the old progress repo
+  `re-verify-state` had been renamed to `BHIMM-0.6B` and is public, with the private test set inside. The model keeps
+  the name `BHIMM-0.6B`. On PASS, the publish step first copies every progress file to the new private
+  `<user>/bhimm-0.6b-progress` and checks it file by file (size). It then deletes the files from `BHIMM-0.6B` and
+  squashes that repo's history, and only then uploads the model. An interrupted run resumes safely; nothing is deleted
+  until the copy is complete. `RE_Verify_Colab.ipynb` now defaults to `bhimm-0.6b-progress`, because the old name
+  redirects to the model repo.

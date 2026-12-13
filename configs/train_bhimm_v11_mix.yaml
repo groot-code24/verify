@@ -1,0 +1,22 @@
+# BHIMM-0.6B v1.1 (D-037): the EXP-D1 recipe plus self-distilled general data, so the adapter learns relation
+# extraction without losing Qwen3-0.6B's reasoning. Everything except the data mix and seq_len matches EXP-D1.
+experiment_id: EXP-V11-qwen3-06b-mix
+base_model: Qwen/Qwen3-0.6B
+model_params_b: 0.6
+data_version: data-v1.1+silver+selfgen
+seq_len: 2048            # thinking-mode GSM8K answers are ~1000 tokens; RE examples are unchanged (they fit 1024)
+seed: 13
+data:
+  train: {redocred_train_clean: all, synthetic_train: all, silver_train: all, general_selfgen_train: all}
+  eval: {redocred_dev: 150, synthetic_dev: 100, general_selfgen_dev: all}
+lora: {r: 16, alpha: 32, dropout: 0.05, target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]}
+lr: 2.0e-4
+epochs: 2
+warmup_steps: 30
+logging_steps: 10
+eval_steps: 100
+save_steps: 50
+save_total_limit: 3
+output_dir: checkpoints/v11_mix
+sync_dir: null
+overrides: {precision: fp16, load_dtype: fp32}   # as EXP-D1 (D-027)

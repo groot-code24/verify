@@ -84,7 +84,7 @@ BHIMM_SIZE = "0.6B"  # "0.6B" = BHIMM-0.6B (Qwen3-0.6B student, Qwen3-4B teacher
                      # "4B"   = BHIMM-4B (Qwen3-4B student, Qwen3-32B teacher; needs L4/A100, teacher training A100)
                      # Each size has its own private progress repo; use a fresh runtime when you switch sizes.
 HF_USER    = ""      # "" = read from your HF_TOKEN secret (recommended). Same token in every account.
-STATE_REPO = ""      # "" = <HF_USER>/re-verify-state (0.6B) or <HF_USER>/bhimm-4b-state (4B): PRIVATE, created automatically
+STATE_REPO = ""      # "" = <HF_USER>/bhimm-0.6b-progress (0.6B; was re-verify-state) or <HF_USER>/bhimm-4b-state (4B): PRIVATE
 
 RUN_OPUS   = False   # off for now: this phase compares with Qwen only. (True = also measure Claude Opus 5.5;
                      # dev ~$10-15, final test ~$25-35 in API credits, estimates)
@@ -119,8 +119,16 @@ if not HF_USER:
 if BHIMM_SIZE not in ("0.6B", "4B"):
     raise SystemExit('BHIMM_SIZE must be "0.6B" or "4B"')
 PROFILE = "configs/pipeline_colab_t4.yaml" if BHIMM_SIZE == "0.6B" else "configs/pipeline_bhimm4b.yaml"
-STATE_REPO = STATE_REPO or f"{HF_USER}/" + ("re-verify-state" if BHIMM_SIZE == "0.6B" else "bhimm-4b-state")
 MODEL_REPO = MODEL_REPO or f"{HF_USER}/BHIMM-{BHIMM_SIZE}"
+if not STATE_REPO and BHIMM_SIZE == "0.6B":
+    # progress moved out of BHIMM-0.6B by the v1.1 notebook -> bhimm-0.6b-progress; before that it is reached by its
+    # old name re-verify-state. Never write progress into the published model repo.
+    from huggingface_hub import HfApi
+    try:
+        STATE_REPO = HfApi().model_info(f"{HF_USER}/bhimm-0.6b-progress").id
+    except Exception:
+        STATE_REPO = f"{HF_USER}/re-verify-state"
+STATE_REPO = STATE_REPO or f"{HF_USER}/bhimm-4b-state"
 SPACE_REPO = "" if SPACE_REPO == "none" else (SPACE_REPO or f"{HF_USER}/" + ("BHIMM-demo" if BHIMM_SIZE == "0.6B" else "BHIMM-4B-demo"))
 print("Hugging Face user:", HF_USER, "| model: BHIMM-" + BHIMM_SIZE, "| progress repo:", STATE_REPO)
 if RUN_OPUS:

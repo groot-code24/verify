@@ -13,7 +13,7 @@ CPU. Decisions: DECISIONS.md D-033 (name), D-034 (claims not adopted), D-035 (BH
 | Peak RAM, 2 CPU threads | 1.13 GB measured; `--low-ram` preset: lower (measured on held-out docs before any claim) | ~3-5 GB expected; measured at stage 17 |
 | Writing speed, 2 threads | 21 tokens/s measured | ~5 tokens/s expected (untuned Qwen3-4B measured 4.6) |
 | Best for | phones, low-RAM laptops, batch jobs | laptops/servers where accuracy matters more than speed |
-| Progress repo (private) | `<HF_USER>/re-verify-state` | `<HF_USER>/bhimm-4b-state` |
+| Progress repo (private) | `<HF_USER>/bhimm-0.6b-progress` (was `re-verify-state`) | `<HF_USER>/bhimm-4b-state` |
 | Hub repo | `<HF_USER>/BHIMM-0.6B` | `<HF_USER>/BHIMM-4B` |
 
 ## BHIMM-4B: how it is trained to get as close to its teacher as possible

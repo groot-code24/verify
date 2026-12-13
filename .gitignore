@@ -31,3 +31,4 @@ results/logs/
 results/**/*__challenge_v1_*
 
 results/.profile
+data/selfgen/

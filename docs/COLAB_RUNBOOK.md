@@ -154,12 +154,12 @@ Each verdict follows the fixed claim rule; "not demonstrated" or "Qwen better" i
    - keep `PUBLISH_PRIVATE = True`
 2. Run all. Only stage 18 runs.
 3. On huggingface.co open the model repo and Space, read the generated model card, then
-   **Settings → Change visibility → Public**. Keep `re-verify-state` **private**.
+   **Settings → Change visibility → Public**. Keep the progress repo (`bhimm-0.6b-progress`, earlier `re-verify-state`) **private**.
 
 ---
 ## 7. Where to look
 - **Cell 7** in the notebook shows the report: stages, dev table, gates, selected model, quantization table, final results.
-- **Online:** `https://huggingface.co/<HF_USER>/re-verify-state` → `ws/results/FINAL_REPORT.md`. Raw outputs and
+- **Online:** your private progress repo (`<HF_USER>/bhimm-0.6b-progress`, earlier `re-verify-state`) → `ws/results/FINAL_REPORT.md`. Raw outputs and
   per-run scores are in the same folder.
 - **Optional human check of silver labels:** `ws/data/extra/silver_audit.csv`. Open it in Google Sheets, mark
   y/n, and keep it with the results.

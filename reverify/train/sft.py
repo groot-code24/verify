@@ -49,10 +49,15 @@ def load_mix(cfg: dict, split: str) -> list[dict]:
 
 
 def build_example(tok, doc: dict, seq_len: int):
-    msgs = [{"role": "system", "content": system_prompt(with_definitions=False)},
-            {"role": "user", "content": user_prompt(doc["sents"])}]
-    prompt = tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False)
-    target = serialize_target(target_relations(doc)) + tok.eos_token
+    if doc.get("kind") == "chat":  # general self-distilled data (reverify.distill.selfgen, D-037)
+        msgs = [{"role": "user", "content": doc["prompt"]}]
+        prompt = tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True, enable_thinking=doc["think"])
+        target = doc["response"] + tok.eos_token
+    else:
+        msgs = [{"role": "system", "content": system_prompt(with_definitions=False)},
+                {"role": "user", "content": user_prompt(doc["sents"])}]
+        prompt = tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False)
+        target = serialize_target(target_relations(doc)) + tok.eos_token
     p_ids = tok(prompt, add_special_tokens=False)["input_ids"]
     t_ids = tok(target, add_special_tokens=False)["input_ids"]
     if len(p_ids) + len(t_ids) > seq_len:
