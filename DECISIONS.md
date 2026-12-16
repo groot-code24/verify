@@ -321,3 +321,17 @@ Each entry: problem → options → choice → evidence → status. Newest last.
   squashes that repo's history, and only then uploads the model. An interrupted run resumes safely; nothing is deleted
   until the copy is complete. `RE_Verify_Colab.ipynb` now defaults to `bhimm-0.6b-progress`, because the old name
   redirects to the model repo.
+
+## D-038 BHIMM-0.6B v1.2: same check, 1,000 general answers instead of ~2,500 (2026-12-16, owner approved)
+- **v1.1 result (EXP-V11, `results/v11_check/verdict.json`, 2026-12-15):** GSM8K 0.745 vs Qwen3-0.6B 0.700 (PASS),
+  ARC 0.520 vs 0.505 (PASS), RE dev selection score 0.519 vs EXP-D1 0.5686 (FAIL: -5.0 points, limit -1.0; Re-DocRED
+  dev 0.296 vs 0.345, challenge dev 0.742 vs 0.792). FAIL: v1.1 is not published; EXP-D1 stays BHIMM-0.6B.
+- **v1.2 (`EXP-V12-qwen3-06b-mix1k`, `configs/train_bhimm_v12_mix.yaml`):** one change only, chosen from the dev
+  result above: `general_selfgen_train: 1000` (a seeded random sample of the same kept answers) instead of all 2,500,
+  so relation extraction keeps more weight. v1.1 had 25 points of margin on GSM8K, so some general data can be given up.
+- **Unchanged:** the D-037 pass rules and tolerances, the check items, the base/EXP-D1 results (reused, not re-run),
+  export and publish steps. The frozen test sets are not used. If v1.2 fails, the next change is again chosen on dev
+  data only (options noted: a short RE-only second stage; loss weighting).
+- **Code:** `scripts/candidate.py` names each candidate (v11, v12); `BHIMM_CANDIDATE` selects it for
+  `scripts/v11_check.py` and `scripts/release_v11.py`; the notebook setting is `CANDIDATE` (default `v12`). v1.1's
+  files keep their names (`verdict.json`); v1.2 writes `verdict_v12.json`, `V11CHECK-v12__*`, `exports/v12_release`.

@@ -228,3 +228,20 @@ Adopted as the opt-in `--low-ram` preset (last row); accuracy to be measured on 
 ## EXP-SP0 Activation sparsity, accuracy cost (D-036) — PLANNED 2026-11-28
 Selected model of each profile; levels 25/40/50%; thresholds from 64 redocred_train_clean docs; dev sets only.
 Gate: mean selection F1 drop <= 0.01 and unsupported-rate rise <= 0.01. Ceiling (architecture): 1.59x / 1.82x at 50%.
+
+## EXP-V11 BHIMM-0.6B v1.1, EXP-D1 recipe + 2,500 self-generated general answers (D-037) — 2026-12-15 — FAIL
+- Step A data: GSM8K 1,112 kept (109 wrong, 377 unfinished, 2 looping); Alpaca 1,520 kept; 2,500 train / 132 dev;
+  55.8% thinking answers in train.
+- Check (transformers, T4; general items disjoint from step 1, n=200 each):
+
+| | Qwen3-0.6B | EXP-D1 (v1.0) | EXP-V11 | rule | |
+|---|---|---|---|---|---|
+| GSM8K | 0.700 [0.633, 0.759] | 0.555 | 0.745 [0.680, 0.800] | >= base - 0.05 | PASS |
+| ARC-Challenge | 0.505 [0.436, 0.574] | 0.455 | 0.520 [0.451, 0.588] | >= base - 0.05 | PASS |
+| RE selection (Re-DocRED dev 150 + challenge dev) | – | 0.5686 | 0.519 | >= D1 - 0.01 | FAIL |
+
+- RE dev detail (B micro F1): Re-DocRED 0.345 -> 0.296, challenge dev 0.792 -> 0.742, synthetic 0.980 -> 0.976.
+- Verdict FAIL: not exported or published. Next: EXP-V12 (D-038).
+
+## EXP-V12 BHIMM-0.6B v1.2, the same with 1,000 general answers (D-038) — PLANNED 2026-12-16
+- `configs/train_bhimm_v12_mix.yaml`; check and pass rules as EXP-V11; base and EXP-D1 results reused.

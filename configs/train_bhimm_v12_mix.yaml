@@ -1,0 +1,24 @@
+# BHIMM-0.6B v1.2 (D-038): v1.1 (D-037) recovered Qwen3-0.6B's reasoning (GSM8K 0.745, ARC 0.520 vs 0.700 / 0.505)
+# but lost 5 points of relation-extraction dev score (0.519 vs 0.569), so it failed the RE rule. v1.2 changes ONE
+# thing: 1,000 of the kept self-generated general answers instead of all ~2,500 (a seeded random sample), so relation
+# extraction keeps more weight in the mix. Same pass rules, same check, frozen test sets untouched.
+experiment_id: EXP-V12-qwen3-06b-mix1k
+base_model: Qwen/Qwen3-0.6B
+model_params_b: 0.6
+data_version: data-v1.1+silver+selfgen1k
+seq_len: 2048            # thinking-mode GSM8K answers are ~1000 tokens; RE examples are unchanged (they fit 1024)
+seed: 13
+data:
+  train: {redocred_train_clean: all, synthetic_train: all, silver_train: all, general_selfgen_train: 1000}
+  eval: {redocred_dev: 150, synthetic_dev: 100, general_selfgen_dev: all}
+lora: {r: 16, alpha: 32, dropout: 0.05, target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]}
+lr: 2.0e-4
+epochs: 2
+warmup_steps: 30
+logging_steps: 10
+eval_steps: 100
+save_steps: 50
+save_total_limit: 3
+output_dir: checkpoints/v12_mix
+sync_dir: null
+overrides: {precision: fp16, load_dtype: fp32}   # as EXP-D1 (D-027)

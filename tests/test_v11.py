@@ -258,3 +258,28 @@ def test_move_keeps_everything_if_copy_fails(tmp_path, monkeypatch):
     rel.move_progress(hub, "u/BHIMM-0.6B", "u/bhimm-0.6b-progress", tmp_path / "mv")
     assert hub.repos["u/BHIMM-0.6B"]["files"] == {} and hub.repos["u/BHIMM-0.6B"]["commits"] == ["BHIMM-0.6B"]
     assert hub.repos["u/bhimm-0.6b-progress"]["files"] == before
+
+
+def test_candidates_keep_v11_names_and_v12_changes_only_the_mix():
+    import importlib.util
+
+    import yaml
+    from pathlib import Path
+    root = Path(__file__).parents[1]
+    spec = importlib.util.spec_from_file_location("candidate_t", root / "scripts" / "candidate.py")
+    cand = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cand)
+    # v1.1's result files keep their original names, so its recorded verdict stays readable
+    assert cand.verdict_name("v11") == "verdict.json" and cand.gguf_prefix("v11") == "V11GGUF"
+    assert cand.release_dir(root, "v11") == root / "exports" / "v11_release"
+    assert cand.verdict_name("v12") == "verdict_v12.json"
+    v11 = yaml.safe_load((root / cand.CANDIDATES["v11"]["config"]).read_text())
+    v12 = yaml.safe_load((root / cand.CANDIDATES["v12"]["config"]).read_text())
+    assert v12["data"]["train"]["general_selfgen_train"] == 1000
+    assert v12["experiment_id"] == cand.CANDIDATES["v12"]["exp"]
+    assert v12["output_dir"] == cand.CANDIDATES["v12"]["ckpt"]
+    allowed = {"experiment_id", "data_version", "data", "output_dir"}
+    assert {k for k in v11.keys() | v12.keys() if v11.get(k) != v12.get(k)} <= allowed
+    assert v11["data"]["eval"] == v12["data"]["eval"]
+    assert {k: v for k, v in v11["data"]["train"].items() if k != "general_selfgen_train"} == \
+        {k: v for k, v in v12["data"]["train"].items() if k != "general_selfgen_train"}

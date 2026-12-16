@@ -1,4 +1,5 @@
-"""BHIMM-0.6B v1.1 acceptance check (D-037): did it get the reasoning back without losing relation extraction?
+"""BHIMM-0.6B update acceptance check (D-037): did it get the reasoning back without losing relation extraction?
+The candidate (v11 = v1.1, v12 = v1.2, ...) comes from BHIMM_CANDIDATE (scripts/candidate.py); "v11" below stands for it.
 
 Runs on a GPU (Colab) with transformers, all models through the same code:
   general  GSM8K + ARC-Challenge test items NOT used in step 1 (results/general_eval), for
@@ -17,6 +18,7 @@ Pass rules (fixed in DECISIONS.md D-037 before any v1.1 result exists):
 from __future__ import annotations
 
 import argparse
+import builtins
 import json
 import math
 import subprocess
@@ -26,6 +28,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "scripts"))
+from candidate import KEY, VERSION, verdict_name  # noqa: E402
 from reverify.eval.general import SAMPLING, chatml, generate_raw, load_items, score  # noqa: E402
 
 OUT = ROOT / "results" / "v11_check"
@@ -37,14 +41,21 @@ TOL = {"gsm8k": 0.05, "arc": 0.05, "re": 0.01}
 
 
 def run_general(name: str, adapter: str | None, tasks: list[str], batch: int, state_repo: str | None):
+    def done_ids(out: Path) -> set:
+        return {json.loads(l)["id"] for l in out.read_text(encoding="utf-8").splitlines()} if out.exists() else set()
+    if all(len(done_ids(OUT / f"{name}__{t}.jsonl")) >= N[t] for t in tasks):  # finished in an earlier session
+        print(f"[{name}] general check already done: skipped", flush=True)
+        return
     import torch
     from reverify.eval.hf_eval import load_model
     model, tok = load_model("Qwen/Qwen3-0.6B", adapter or None)
     OUT.mkdir(parents=True, exist_ok=True)
     for task in tasks:
         out = OUT / f"{name}__{task}.jsonl"
-        done = {json.loads(l)["id"] for l in out.read_text(encoding="utf-8").splitlines()} if out.exists() else set()
+        done = done_ids(out)
         items = [it for it in load_items(task, N[task], disjoint_from_step1=True) if it["id"] not in done]
+        if not items:
+            continue
         think = task == "gsm8k"
         b, i, t0 = (batch if think else 4 * batch), 0, time.time()
         while i < len(items):
@@ -74,12 +85,16 @@ def run_general(name: str, adapter: str | None, tasks: list[str], batch: int, st
 
 def run_re(name: str, adapter: str, batch: int, state_repo: str | None):
     tag = f"V11CHECK-{name}"
+    paths = [ROOT / "results" / "runs" / f"{tag}__{s}_{n or 'all'}.json" for s, n in RE_SETS.items()]
+    if all(p.exists() for p in paths):  # finished in an earlier session (restored from the state repo)
+        print(f"[{name}] relation-extraction check already done: skipped", flush=True)
+        return
     sets = [f"{s}:{n}" for s, n in RE_SETS.items()]
     subprocess.run([sys.executable, "-m", "reverify.eval.hf_eval", "--base", "Qwen/Qwen3-0.6B", "--adapter", adapter,
                     "--tag", tag, "--sets", *sets, "--batch", str(batch), "--max-new-tokens", "384", "--no-think"],
                    cwd=ROOT, check=True)
-    for s, n in RE_SETS.items():
-        push(ROOT / "results" / "runs" / f"{tag}__{s}_{n or 'all'}.json", state_repo)
+    for p in paths:
+        push(p, state_repo)
 
 
 def push(path: Path, repo: str | None):
@@ -107,11 +122,15 @@ def re_score(name: str, key: str = "B_verifier") -> dict:
     return out
 
 
-def report() -> dict:
+def report(quiet: bool = False) -> dict:
+    """Score everything finished so far and write verdict.json; prints the table only when quiet is False."""
+    print = builtins.print if not quiet else (lambda *a, **k: None)
     acc = {}
     print(f"{'model':6} {'task':6} {'n':>4} {'acc':>6} {'95% CI':>15}  extra")
     for f in sorted(OUT.glob("*.jsonl")):
         name, task = f.stem.split("__")
+        if name not in ("base", "d1", KEY):  # other candidates' results stay in the folder but are not part of this check
+            continue
         recs = [json.loads(l) for l in f.read_text(encoding="utf-8").splitlines()]
         k, n = sum(bool(r["correct"]) for r in recs), len(recs)
         lo, hi = wilson(k, n)
@@ -119,23 +138,24 @@ def report() -> dict:
         extra = f"finished thinking {sum(r['finished_thinking'] for r in recs)}/{n}" if task == "gsm8k" else \
             f"no letter {sum(r['pred'] is None for r in recs)}/{n}"
         print(f"{name:6} {task:6} {n:>4} {k / max(n, 1):6.3f} [{lo:.3f}, {hi:.3f}]  {extra}")
-    re = {m: re_score(m) for m in ("d1", "v11")}
+    re = {m: re_score(m) for m in ("d1", KEY)}
     for m, r in re.items():
         print(f"{m:6} RE dev B micro F1: " + "  ".join(f"{s}={v}" for s, v in r.items()))
     verdict = {}
     for task in ("gsm8k", "arc"):
-        b, v = acc.get(("base", task), (None, 0)), acc.get(("v11", task), (None, 0))
+        b, v = acc.get(("base", task), (None, 0)), acc.get((KEY, task), (None, 0))
         complete = b[1] == N[task] and v[1] == N[task]
         verdict[task] = None if not complete else v[0] >= b[0] - TOL[task]
-    d, v = re["d1"]["selection"], re["v11"]["selection"]
+    d, v = re["d1"]["selection"], re[KEY]["selection"]
     verdict["re"] = None if d is None or v is None else v >= d - TOL["re"]
     for k, ok in verdict.items():
         print(f"rule {k:6}: " + {True: "PASS", False: "FAIL", None: "not run yet"}[ok])
-    final = "PASS: v1.1 can replace BHIMM-0.6B" if all(verdict.values()) else \
+    final = f"PASS: v{VERSION} can replace BHIMM-0.6B" if all(verdict.values()) else \
         ("FAIL: keep the current BHIMM-0.6B" if False in verdict.values() else "INCOMPLETE")
     print(final)
     OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / "verdict.json").write_text(json.dumps({"verdict": verdict, "final": final, "re": re,
+    (OUT / verdict_name()).write_text(json.dumps({"candidate": KEY, "version": VERSION, "verdict": verdict,
+                                                 "final": final, "re": re,
                                                   "acc": {f"{m}/{t}": a for (m, t), a in acc.items()}}, indent=1))
     return verdict
 
@@ -147,6 +167,7 @@ def main():
     ap.add_argument("--tasks", default="gsm8k,arc")
     ap.add_argument("--batch", type=int, default=24)
     ap.add_argument("--state-repo", default=None)
+    ap.add_argument("--quiet", action="store_true", help="report: write the verdict file without printing the table")
     a = ap.parse_args()
     models = [m.split("=", 1) for m in a.model]
     if a.cmd == "general":
@@ -155,7 +176,7 @@ def main():
     elif a.cmd == "re":
         for name, ad in models:
             run_re(name, ad, 16, a.state_repo)
-    report()
+    report(quiet=a.quiet or a.cmd != "report")  # keep verdict.json current; the table is printed once, by "report"
 
 
 if __name__ == "__main__":

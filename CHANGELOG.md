@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — BHIMM-0.6B update (D-037, D-038)
+- v1.1 (EXP-V11, all ~2,500 self-generated general answers) was checked: GSM8K 0.745 and ARC 0.520 (Qwen3-0.6B:
+  0.700 / 0.505) but RE dev 0.519 vs 0.569, so it FAILED the RE rule and was not published.
+- v1.2 (EXP-V12) trains with 1,000 of those answers; same check and pass rules. `BHIMM_v1_1_Colab.ipynb` runs it by
+  default (`CANDIDATE = "v12"`); step A's data and the Qwen3-0.6B / v1.0 results are reused.
+- Notebook fixes: the HF token is kept on the Colab machine after cell 2 (no Secrets timeouts in later cells);
+  step output is shown in the cell; finished check parts are skipped without loading the model; one results table.
+
 ## Unreleased — BHIMM-4B (D-035)
 - New profile `configs/pipeline_bhimm4b.yaml`: BHIMM-4B = Qwen3-4B distilled from a fine-tuned Qwen3-32B teacher,
   the same 18 stages in a separate private state repo. Notebook: `BHIMM_SIZE = "4B"` in cell 1.

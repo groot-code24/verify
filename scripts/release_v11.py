@@ -1,11 +1,11 @@
-"""Release BHIMM-0.6B v1.1 (D-037) after its acceptance check passed: export, CPU check, model card, upload.
+"""Release a BHIMM-0.6B update (v1.1, v1.2, ... from BHIMM_CANDIDATE, scripts/candidate.py) after its check passed: export, CPU check, model card, upload.
 
   python scripts/release_v11.py export  --state-repo R          # merge LoRA -> fp16 safetensors + GGUF Q4_K_M, Q8_0
   python scripts/release_v11.py gguf-check --state-repo R       # relation extraction with llama.cpp on the CPU (dev sets)
   python scripts/release_v11.py card --model-repo M --github-url U [--website-url W]   # README.md into the release dir
   python scripts/release_v11.py publish --model-repo M --state-repo R [--private]     # ONE commit to the model repo
 
-Nothing is published unless results/v11_check/verdict.json says PASS. The model repo is refused if it looks like a
+Nothing is published unless the candidate's verdict file in results/v11_check says PASS. The model repo is refused if it looks like a
 progress repo (ws/, state/, private/ or a challenge_v1 file), so the private state can never be uploaded by mistake.
 Every number in the card is read from result files written by scripts/v11_check.py and the gguf-check step.
 """
@@ -22,12 +22,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
+from candidate import C, KEY, VERSION, gguf_prefix, release_dir, verdict_name  # noqa: E402
 
 BASE = "Qwen/Qwen3-0.6B"
-EXP = "EXP-V11-qwen3-06b-mix"
+EXP = C["exp"]
 NAME = "BHIMM-0.6B"
-VERSION = "1.1"
-REL = ROOT / "exports" / "v11_release"
+REL = release_dir(ROOT)
 STAGE = REL / "upload"            # exactly what is uploaded
 QUANTS = ["q4_k_m", "q8_0"]
 GGUF_SETS = {"challenge_dev_v1": 0, "synthetic_dev": 100}   # the export check sets of the main pipeline
@@ -43,8 +43,9 @@ def sh(cmd):
 
 
 def verdict() -> dict:
-    p = CHECK / "verdict.json"
-    return json.loads(p.read_text()) if p.exists() else {}
+    p = CHECK / verdict_name()
+    v = json.loads(p.read_text()) if p.exists() else {}
+    return v if v.get("candidate", "v11") == KEY else {}
 
 
 def passed() -> bool:
@@ -52,11 +53,11 @@ def passed() -> bool:
 
 
 def adapter(state_repo: str | None) -> Path:
-    local = ROOT / "checkpoints" / "v11_mix" / "best_adapter"
+    local = ROOT / C["ckpt"] / "best_adapter"
     if (local / "adapter_model.safetensors").exists():
         return local
     if not state_repo:
-        raise SystemExit("v1.1 adapter not found locally and no --state-repo given")
+        raise SystemExit(f"v{VERSION} adapter not found locally and no --state-repo given")
     from huggingface_hub import snapshot_download
     snapshot_download(state_repo, allow_patterns=[f"{EXP}/best_adapter/*"], local_dir=str(ROOT / "_hub"))
     p = ROOT / "_hub" / EXP / "best_adapter"
@@ -103,7 +104,7 @@ def export(state_repo: str | None):
 
 # ------------------------------------------------------------------ CPU check of the GGUF files
 def gguf_run_id(q: str, s: str, n) -> str:
-    return f"V11GGUF-{q}__{s}_{n or 'all'}"
+    return f"{gguf_prefix()}-{q}__{s}_{n or 'all'}"
 
 
 def gguf_check(state_repo: str | None, threads: int):
@@ -141,7 +142,7 @@ def gguf_rows() -> list[dict]:
     for q, path in ggufs().items():
         f1s, refs, lat = [], [], []
         for s, n in GGUF_SETS.items():
-            r, ref = _run(gguf_run_id(q, s, n)), _run(f"V11CHECK-v11__{s}_{n or 'all'}")
+            r, ref = _run(gguf_run_id(q, s, n)), _run(f"V11CHECK-{KEY}__{s}_{n or 'all'}")
             if r is None or ref is None:
                 raise SystemExit(f"missing run for {q}/{s}: run v11_check.py re and gguf-check first")
             f1s.append(r["B_verifier"]["micro_f1"])
@@ -176,7 +177,7 @@ def _push(repo, path: Path):
     if repo and path.exists():
         from huggingface_hub import HfApi
         HfApi().upload_file(path_or_fileobj=str(path), path_in_repo="ws/" + path.relative_to(ROOT).as_posix(),
-                            repo_id=repo, commit_message=f"v11 release {path.name}")
+                            repo_id=repo, commit_message=f"{KEY} release {path.name}")
 
 
 def _pull(repo, path: Path):
@@ -214,11 +215,11 @@ def _acc_rows(acc: dict) -> str:
         a = acc.get(f"{m}/{t}")
         return f"{a[0] * 100:.1f}" if a and a[0] is not None else "–"
     n = {t: next((a[1] for k, a in acc.items() if k.endswith("/" + t)), "–") for t in ("gsm8k", "arc")}
-    return ("| Benchmark (thinking mode) | Qwen3-0.6B | BHIMM-0.6B v1.0 | **BHIMM-0.6B v1.1** |\n|---|---|---|---|\n"
+    return (f"| Benchmark (thinking mode) | Qwen3-0.6B | BHIMM-0.6B v1.0 | **BHIMM-0.6B v{VERSION}** |\n|---|---|---|---|\n"
             f"| GSM8K, maths word problems (thinking on, n={n['gsm8k']}) | {cell('base', 'gsm8k')} | {cell('d1', 'gsm8k')} | "
-            f"**{cell('v11', 'gsm8k')}** |\n"
+            f"**{cell(KEY, 'gsm8k')}** |\n"
             f"| ARC-Challenge, science multiple choice (thinking off, n={n['arc']}) | {cell('base', 'arc')} | "
-            f"{cell('d1', 'arc')} | **{cell('v11', 'arc')}** |")
+            f"{cell('d1', 'arc')} | **{cell(KEY, 'arc')}** |")
 
 
 def _re_rows(re: dict) -> str:
@@ -227,10 +228,10 @@ def _re_rows(re: dict) -> str:
     sets = {"redocred_dev": 150, "challenge_dev_v1": 0, "synthetic_dev": 100}
     rows = []
     for s, label in names.items():
-        r = _run(f"V11CHECK-v11__{s}_{sets[s] or 'all'}")
+        r = _run(f"V11CHECK-{KEY}__{s}_{sets[s] or 'all'}")
         n = f" (n={r['meta']['n_docs']})" if r and "meta" in r else ""
-        rows.append(f"| {label}{n} | {re['d1'].get(s) or 0:.3f} | **{re['v11'].get(s) or 0:.3f}** |")
-    return "| Relation extraction, micro F1 (with verifier) | BHIMM-0.6B v1.0 | **BHIMM-0.6B v1.1** |\n|---|---|---|\n" + \
+        rows.append(f"| {label}{n} | {re['d1'].get(s) or 0:.3f} | **{re[KEY].get(s) or 0:.3f}** |")
+    return f"| Relation extraction, micro F1 (with verifier) | BHIMM-0.6B v1.0 | **BHIMM-0.6B v{VERSION}** |\n|---|---|---|\n" + \
         "\n".join(rows)
 
 
@@ -244,7 +245,7 @@ def card(model_repo: str, github_url: str, website_url: str | None) -> str:
     from reverify.ontology import load_ontology
     onto = load_ontology()
     v = verdict()
-    acc, re = v.get("acc", {}), v.get("re", {"d1": {}, "v11": {}})
+    acc, re = v.get("acc", {}), {"d1": {}, KEY: {}, **v.get("re", {})}
     facts = arch_facts(REL / "merged")
     rows = gguf_rows()
     sg = json.loads((ROOT / "data" / "processed" / "general_selfgen_report.json").read_text()) \
@@ -253,7 +254,10 @@ def card(model_repo: str, github_url: str, website_url: str | None) -> str:
     gsm_kept = (sg.get("gsm8k") or {}).get("kept")
     alp_kept = (sg.get("alpaca") or {}).get("kept")
     import yaml
-    tcfg = yaml.safe_load((ROOT / "configs" / "train_bhimm_v11_mix.yaml").read_text())
+    tcfg = yaml.safe_load((ROOT / C["config"]).read_text())
+    n_cfg = tcfg["data"]["train"].get("general_selfgen_train", "all")
+    general_used = sg.get("train") if n_cfg == "all" else min(int(n_cfg), sg.get("train") or int(n_cfg))
+    pool_note = "" if n_cfg == "all" or not general_n else f", a random sample of {general_n:,} kept answers"
     q4 = next(r for r in rows if r["quant"] == "q4_k_m")
     primary = q4 if q4["keeps"] else next(r for r in rows if r["quant"] == "q8_0")
     gguf_table = "| File | Size | Relation-extraction F1, llama.cpp CPU* | Same model with transformers | Mean CPU time per document |\n" \
@@ -300,7 +304,7 @@ datasets:
 language model fine-tuned from [Qwen3-0.6B](https://huggingface.co/{BASE}). It combines:
 
 - **General chat with a thinking mode.** Like Qwen3-0.6B, it can reason step by step before answering (thinking on)
-  or answer directly (thinking off). Version 1.1 is trained to keep the base model's reasoning; the measured effect is
+  or answer directly (thinking off). Version {VERSION} is trained to keep the base model's reasoning; the measured effect is
   in *Evaluation*.
 - **Evidence-grounded relation extraction.** Given English text, it lists only the relations the text **explicitly**
   states, from a fixed set of {len(onto.names)} relation types, each with the sentence that supports it. A
@@ -394,13 +398,13 @@ Output: a JSON list of `{{subject, relation, object, evidence}}` items. Relation
 All numbers were measured by the scripts in the GitHub repository; per-item outputs are in `eval/`.
 
 **General ability** (transformers, fp16, on a GPU; the same code for all three models). Items are random samples of
-the public **test** splits that were not used while building version 1.1; BHIMM was trained on GSM8K's *train* split
+the public **test** splits that were not used while building version {VERSION}; BHIMM was trained on GSM8K's *train* split
 only. Accuracy in %; with 200 items the 95% interval is about ±6–7 points.
 
 {_acc_rows(acc)}
 
 **Relation extraction** (dev sets, transformers, greedy, thinking off). These dev sets were used to choose models,
-so they are not an independent test; no frozen test result is reported for version 1.1.
+so they are not an independent test; no frozen test result is reported for version {VERSION}.
 
 {_re_rows(re)}
 
@@ -417,15 +421,15 @@ so they are not an independent test; no frozen test result is reported for versi
   ontology; about 3,000 template-generated documents with correct-by-construction labels (including hard negatives:
   speculation, negation, failed deals); and Wikipedia and SEC EDGAR documents labelled by a fine-tuned Qwen3-4B
   teacher with self-consistency voting. The unlabelled corpus is not redistributed.
-- **Keeping general ability (new in 1.1):** {general_n or 'a few thousand'} answers written by Qwen3-0.6B itself
-  ({gsm_kept or '–'} for GSM8K *train* problems in thinking mode, kept only when the final answer was correct;
+- **Keeping general ability (new in {VERSION}):** {general_used or 'a few thousand'} training answers written by Qwen3-0.6B
+  itself{pool_note} ({gsm_kept or '–'} for GSM8K *train* problems in thinking mode, kept only when the final answer was correct;
   {alp_kept or '–'} for [Alpaca-cleaned](https://huggingface.co/datasets/yahma/alpaca-cleaned) prompts, CC BY 4.0,
   whose original responses were not used). Unfinished, badly formatted and looping answers were removed. No outputs
   of any proprietary model were used.
 - **Recipe:** LoRA r={tcfg['lora']['r']}, alpha {tcfg['lora']['alpha']}, dropout {tcfg['lora']['dropout']}, learning rate
   {tcfg['lr']}, {tcfg['epochs']} epochs, effective batch 16, sequences up to {tcfg['seq_len']} tokens, loss on the
   answer tokens only; best checkpoint by validation loss. One NVIDIA T4 GPU (Google Colab).
-- Configs, data hashes and decision log: {github_url} (`configs/train_bhimm_v11_mix.yaml`, `DECISIONS.md` D-037).
+- Configs, data hashes and decision log: {github_url} (`{C['config']}`, `DECISIONS.md` D-037, {C['decision']}).
 
 ## Limitations
 
@@ -483,13 +487,14 @@ def stage(model_repo: str, github_url: str, website_url: str | None):
         shutil.copy(path, STAGE / published(q))
     shutil.copytree(REL / "adapter", STAGE / "adapter")
     (STAGE / "eval").mkdir()
-    for rid in [f"V11CHECK-{m}__{s}_{n or 'all'}" for m in ("d1", "v11") for s, n in
+    for rid in [f"V11CHECK-{m}__{s}_{n or 'all'}" for m in ("d1", KEY) for s, n in
                 {"redocred_dev": 150, "challenge_dev_v1": 0, "synthetic_dev": 100}.items()] + \
                [gguf_run_id(q, s, n) for q in QUANTS for s, n in GGUF_SETS.items()]:
         p = ROOT / "results" / "runs" / f"{rid}.json"
         if p.exists():
             shutil.copy(p, STAGE / "eval" / p.name)
-    for p in sorted(CHECK.glob("*.jsonl")) + [CHECK / "verdict.json"]:
+    for p in [p for p in sorted(CHECK.glob("*.jsonl")) if p.stem.split("__")[0] in ("base", "d1", KEY)] + \
+            [CHECK / verdict_name()]:
         if p.exists():
             shutil.copy(p, STAGE / "eval" / p.name)
     shutil.copy(ROOT / "LICENSE", STAGE / "LICENSE")
@@ -581,7 +586,7 @@ def safe_target(api, model_repo: str, state_repo: str | None):
 
 def publish(model_repo: str, state_repo: str | None, private: bool, force: bool):
     if not passed() and not force:
-        raise SystemExit("the v1.1 check did not PASS: nothing published")
+        raise SystemExit(f"the v{VERSION} check did not PASS: nothing published")
     if not (STAGE / "README.md").exists():
         raise SystemExit("run `card` first")
     from huggingface_hub import HfApi
